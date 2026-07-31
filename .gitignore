@@ -1,0 +1,48 @@
+# IDE and editor metadata
+.idea/
+.vscode/
+*.iml
+*.swp
+*~
+
+# Local agent instructions
+
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+
+# Runtime state and generated credentials
+/backup/
+/bin/
+/certs/
+/config/
+/logs/
+/output/
+/state.json
+
+# Logs, temporary files, coverage, and test output
+*.log
+*.tmp
+*.bak
+.bats-test-tmp/
+coverage/
+test-results/
+
+# Downloaded release and package artifacts
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.deb
+*.rpm
+*.dgst

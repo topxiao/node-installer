@@ -1,0 +1,2296 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Xiao Node Installer single-file distribution.
+# Integrated from kittui-mobile-v0.2.0-beta.3.tar.gz.
+# Upstream SHA-256:
+# 185708092eb1de8107861f2b9a35ac09953d332dc17bcd245269634dd01a58e7
+#
+# Upstream module bodies are kept in their original load order. Only module
+# loading, the standalone entry point, and managed-command persistence differ.
+# --- upstream: lib/constants.sh ---
+XIAO_NAME="Xiao Node Installer"
+XIAO_VERSION="${XIAO_VERSION:-0.1.0}"
+XIAO_ROOT="${XIAO_ROOT:-/opt/xiao}"
+XIAO_BIN_DIR="$XIAO_ROOT/bin"
+XIAO_CONFIG_DIR="$XIAO_ROOT/config"
+XIAO_XRAY_CONFIG_DIR="$XIAO_CONFIG_DIR/xray"
+XIAO_HYSTERIA_CONFIG_DIR="$XIAO_CONFIG_DIR/hysteria2"
+XIAO_CERT_DIR="$XIAO_ROOT/certs"
+XIAO_OUTPUT_DIR="$XIAO_ROOT/output"
+XIAO_LOG_DIR="$XIAO_ROOT/logs"
+XIAO_XRAY_LOG_DIR="$XIAO_LOG_DIR/xray"
+XIAO_HYSTERIA_LOG_DIR="$XIAO_LOG_DIR/hysteria2"
+XIAO_BACKUP_DIR="$XIAO_ROOT/backup"
+XIAO_STATE_FILE="$XIAO_ROOT/state.json"
+XIAO_COMMAND="/usr/local/bin/xiao"
+
+XIAO_XRAY_SERVICE="xiao-xray.service"
+XIAO_HYSTERIA_SERVICE="xiao-hysteria2.service"
+XIAO_XRAY_USER="xiao-xray"
+XIAO_HYSTERIA_USER="xiao-hysteria"
+
+XRAY_VERSION="${XRAY_VERSION:-v26.3.27}"
+HYSTERIA_VERSION="${HYSTERIA_VERSION:-app/v2.6.5}"
+HYSTERIA_VERSION_URL="${HYSTERIA_VERSION_URL:-app%2Fv2.6.5}"
+
+REALITY_DEFAULT_SNI="www.cloudflare.com"
+REALITY_DEFAULT_TARGET="www.cloudflare.com:443"
+REALITY_FINGERPRINT="chrome"
+HYSTERIA_DEFAULT_SNI="xiao.local"
+
+XIAO_TESTED_MIHOMO_VERSION="${XIAO_TESTED_MIHOMO_VERSION:-v1.19.28}"
+XIAO_TESTED_SING_BOX_LEGACY_VERSION="${XIAO_TESTED_SING_BOX_LEGACY_VERSION:-v1.10.7}"
+XIAO_TESTED_SING_BOX_MODERN_VERSION="${XIAO_TESTED_SING_BOX_MODERN_VERSION:-v1.13.12}"
+
+REALITY_TCP_CANDIDATES="443 8443 2083 2087 2096"
+HYSTERIA_UDP_CANDIDATES="443 8443 2053 2083 2087 2096"
+
+# --- upstream: lib/log.sh ---
+xiao_now() {
+  date '+%Y-%m-%d %H:%M:%S'
+}
+
+xiao_info() {
+  printf '[%s] %s\n' "$(xiao_now)" "$*"
+}
+
+xiao_warn() {
+  printf '[%s] 警告：%s\n' "$(xiao_now)" "$*" >&2
+}
+
+xiao_error() {
+  printf '[%s] 错误：%s\n' "$(xiao_now)" "$*" >&2
+}
+
+xiao_die() {
+  xiao_error "$*"
+  exit 1
+}
+
+# --- upstream: lib/os.sh ---
+xiao_require_root() {
+  [[ "$(id -u)" == "0" ]] || xiao_die "请使用 root 权限运行，例如：sudo bash install.sh"
+}
+
+xiao_arch() {
+  local raw
+  raw="$(uname -m)"
+  case "$raw" in
+    x86_64|amd64) printf 'amd64\n' ;;
+    aarch64|arm64) printf 'arm64\n' ;;
+    *) xiao_die "不支持的 CPU 架构：$raw" ;;
+  esac
+}
+
+xiao_xray_asset() {
+  case "$(xiao_arch)" in
+    amd64) printf 'Xray-linux-64.zip\n' ;;
+    arm64) printf 'Xray-linux-arm64-v8a.zip\n' ;;
+  esac
+}
+
+xiao_hysteria_asset() {
+  case "$(xiao_arch)" in
+    amd64) printf 'hysteria-linux-amd64\n' ;;
+    arm64) printf 'hysteria-linux-arm64\n' ;;
+  esac
+}
+
+xiao_require_supported_os() {
+  [[ -r /etc/os-release ]] || xiao_die "无法读取 /etc/os-release"
+  # shellcheck disable=SC1091
+  source /etc/os-release
+  case "${ID:-}" in
+    ubuntu|debian) : ;;
+    *) xiao_die "当前仅支持 Ubuntu / Debian，检测到：${ID:-unknown}" ;;
+  esac
+  case "${VERSION_ID:-}" in
+    22.04|24.04|11|12) : ;;
+    *) xiao_warn "未在 ${PRETTY_NAME:-当前系统} 上完成验证，继续前请谨慎。" ;;
+  esac
+}
+
+xiao_pkg_install() {
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y --no-install-recommends "$@"
+}
+
+xiao_install_dependencies() {
+  xiao_info "安装最小依赖：ca-certificates curl openssl jq iproute2 tar unzip util-linux"
+  xiao_pkg_install ca-certificates curl openssl jq iproute2 tar unzip util-linux
+  if apt-get install -y --no-install-recommends qrencode; then
+    xiao_info "已安装可选依赖 qrencode，将生成独立二维码。"
+  else
+    xiao_warn "qrencode 安装失败或不可用，将跳过二维码 PNG 生成。"
+  fi
+}
+
+xiao_detect_public_host() {
+  local endpoint ip
+  for endpoint in https://api.ipify.org https://ifconfig.me/ip https://icanhazip.com; do
+    ip="$(curl -fsS --max-time 6 "$endpoint" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ -n "$ip" ]]; then
+      printf '%s\n' "$ip"
+      return 0
+    fi
+  done
+  hostname -I 2>/dev/null | awk '{print $1}'
+}
+
+# --- upstream: lib/state.sh ---
+xiao_json_escape() {
+  jq -Rsa . <<<"${1:-}" | tr -d '\n'
+}
+
+xiao_prepare_dirs() {
+  install -d -m 0751 "$XIAO_ROOT" "$XIAO_BIN_DIR" "$XIAO_CONFIG_DIR" "$XIAO_LOG_DIR"
+  install -d -m 0750 "$XIAO_XRAY_CONFIG_DIR" "$XIAO_HYSTERIA_CONFIG_DIR" "$XIAO_CERT_DIR" \
+    "$XIAO_XRAY_LOG_DIR" "$XIAO_HYSTERIA_LOG_DIR" "$XIAO_BACKUP_DIR"
+  install -d -m 0700 "$XIAO_OUTPUT_DIR"
+}
+
+xiao_state_init() {
+  xiao_require_permission_scope
+  xiao_require_managed_path "$XIAO_ROOT"
+  xiao_prepare_dirs
+  xiao_require_managed_path "$XIAO_STATE_FILE"
+  if [[ ! -s "$XIAO_STATE_FILE" ]]; then
+    jq -n \
+      --arg version "$XIAO_VERSION" \
+      --arg root "$XIAO_ROOT" \
+      '{version:$version, root:$root, created_at:now|todate, server_host:"", force_replace:false, firewall:{mode:"auto",detected:"unknown",created_rules:[]}, binaries:{}, services:{}, users:{created:[]}, reality:{}, hysteria2:{}, backups:[]}' \
+      > "$XIAO_STATE_FILE"
+  fi
+  chmod 0600 "$XIAO_STATE_FILE"
+}
+
+xiao_require_existing_state() {
+  xiao_require_standard_project_paths
+  xiao_require_managed_path "$XIAO_STATE_FILE"
+  [[ -f "$XIAO_STATE_FILE" && ! -L "$XIAO_STATE_FILE" && -s "$XIAO_STATE_FILE" ]] ||
+    xiao_die "缺少有效的项目 state.json；该命令不会自动创建空状态。"
+  jq -e --arg root "$XIAO_ROOT" \
+    'type == "object" and .root == $root' \
+    "$XIAO_STATE_FILE" >/dev/null 2>&1 ||
+    xiao_die "state.json 无法读取、格式无效或记录的项目目录不匹配。"
+}
+
+xiao_require_repairable_state() {
+  xiao_require_existing_state
+  jq -e '
+    def nonempty: type == "string" and length > 0;
+    def valid_port: type == "number" and floor == . and . >= 1 and . <= 65535;
+    (.server_host | nonempty) and
+    (.reality.uuid | nonempty) and
+    (.reality.private_key | nonempty) and
+    (.reality.public_key | nonempty) and
+    (.reality.short_id | nonempty) and
+    (.reality.port | valid_port) and
+    (.reality.sni | nonempty) and
+    (.reality.target | nonempty) and
+    (.hysteria2.password | nonempty) and
+    (.hysteria2.port | valid_port)
+  ' "$XIAO_STATE_FILE" >/dev/null 2>&1 ||
+    xiao_die "state.json 缺少修复所需的节点身份、密钥或端口；为避免意外轮换凭据，已停止修复。"
+}
+
+xiao_state_get() {
+  local filter="$1"
+  [[ -s "$XIAO_STATE_FILE" ]] || return 0
+  jq -r "$filter // empty" "$XIAO_STATE_FILE"
+}
+
+xiao_state_set_string() {
+  local filter="$1" value="$2" tmp
+  tmp="$(mktemp)"
+  jq --arg value "$value" "$filter = \$value" "$XIAO_STATE_FILE" > "$tmp"
+  install -m 0600 "$tmp" "$XIAO_STATE_FILE"
+  rm -f "$tmp"
+}
+
+xiao_state_set_bool() {
+  local filter="$1" value="$2" tmp
+  tmp="$(mktemp)"
+  jq --argjson value "$value" "$filter = \$value" "$XIAO_STATE_FILE" > "$tmp"
+  install -m 0600 "$tmp" "$XIAO_STATE_FILE"
+  rm -f "$tmp"
+}
+
+xiao_state_set_number() {
+  local filter="$1" value="$2" tmp
+  tmp="$(mktemp)"
+  jq --argjson value "$value" "$filter = \$value" "$XIAO_STATE_FILE" > "$tmp"
+  install -m 0600 "$tmp" "$XIAO_STATE_FILE"
+  rm -f "$tmp"
+}
+
+xiao_state_append_json() {
+  local filter="$1" json="$2" tmp
+  tmp="$(mktemp)"
+  jq --argjson item "$json" "$filter += [\$item]" "$XIAO_STATE_FILE" > "$tmp"
+  install -m 0600 "$tmp" "$XIAO_STATE_FILE"
+  rm -f "$tmp"
+}
+
+# --- upstream: lib/ports.sh ---
+xiao_port_candidates() {
+  case "$1" in
+    tcp) printf '%s\n' "$REALITY_TCP_CANDIDATES" ;;
+    udp) printf '%s\n' "$HYSTERIA_UDP_CANDIDATES" ;;
+    *) return 1 ;;
+  esac
+}
+
+xiao_proto_upper() {
+  printf '%s' "$1" | tr '[:lower:]' '[:upper:]'
+}
+
+xiao_port_in_use() {
+  local port="$1" proto="$2" flag
+  [[ "$proto" == "udp" ]] && flag="-Hlunp" || flag="-Hltnp"
+  ss $flag 2>/dev/null | awk -v port=":$port" '
+    {
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ port "$") { found = 1 }
+      }
+    }
+    END { exit !found }
+  '
+}
+
+xiao_port_owner() {
+  local port="$1" proto="$2" flag line owner
+  [[ "$proto" == "udp" ]] && flag="-Hlunp" || flag="-Hltnp"
+  line="$(ss $flag 2>/dev/null | awk -v port=":$port" '{for (i=1;i<=NF;i++) if ($i ~ port "$") {print; exit}}')"
+  owner="$(grep -oE 'users:\(\("[^"]+"' <<<"$line" | head -n1 | sed -E 's/.*\("//;s/"$//')"
+  printf '%s\n' "${owner:-unknown}"
+}
+
+xiao_choose_port() {
+  local label="$1" proto="$2" candidates first port owner
+  candidates="$(xiao_port_candidates "$proto")"
+  first="$(awk '{print $1}' <<<"$candidates")"
+  for port in $candidates; do
+    if ! xiao_port_in_use "$port" "$proto"; then
+      if [[ "$port" != "$first" ]]; then
+        owner="$(xiao_port_owner "$first" "$proto")"
+        xiao_warn "检测到 ${first}/$(xiao_proto_upper "$proto") 已被 ${owner} 占用，${label} 自动选择 ${port}/$(xiao_proto_upper "$proto")。非 443 端口可能影响部分客户端或网络兼容性。"
+      fi
+      printf '%s\n' "$port"
+      return 0
+    fi
+  done
+  xiao_die "${label} 无可用 $(xiao_proto_upper "$proto") 端口。候选：$candidates"
+}
+
+xiao_assert_listening() {
+  local port="$1" proto="$2"
+  if ! xiao_port_in_use "$port" "$proto"; then
+    xiao_die "验证失败：未检测到 ${port}/$(xiao_proto_upper "$proto") 监听。"
+  fi
+}
+
+# --- upstream: lib/conflicts.sh ---
+xiao_service_exists() {
+  systemctl list-unit-files "$1" >/dev/null 2>&1 || systemctl status "$1" >/dev/null 2>&1
+}
+
+xiao_path_exists_nonempty() {
+  [[ -e "$1" ]] || return 1
+  if [[ -d "$1" ]]; then
+    find "$1" -mindepth 1 -maxdepth 1 2>/dev/null | read -r _
+  else
+    [[ -s "$1" ]]
+  fi
+}
+
+xiao_detect_conflicts() {
+  local conflicts=()
+  # Detect both generic services and legacy upstream service names.
+  for service in xray.service hysteria2.service x-ui.service \
+    kittui-mobile-xray.service kittui-mobile-hysteria2.service; do
+    if xiao_service_exists "$service"; then
+      conflicts+=("service:$service")
+    fi
+  done
+  if pgrep -fa 'x-ui|3x-ui|3X-UI' >/dev/null 2>&1; then
+    conflicts+=("process:3X-UI")
+  fi
+  # Keep legacy paths in conflict detection so a rebranded install cannot
+  # silently overlap an existing upstream deployment.
+  for path in /usr/local/etc/xray /etc/xray /etc/hysteria /opt/kittui /opt/kittui-mobile; do
+    if xiao_path_exists_nonempty "$path"; then
+      conflicts+=("path:$path")
+    fi
+  done
+  if [[ -e "$XIAO_ROOT" && ! -s "$XIAO_STATE_FILE" ]]; then
+    conflicts+=("path:$XIAO_ROOT without Xiao state")
+  fi
+  if xiao_service_exists "$XIAO_XRAY_SERVICE" && [[ ! -s "$XIAO_STATE_FILE" ]]; then
+    conflicts+=("service:$XIAO_XRAY_SERVICE without state")
+  fi
+  if xiao_service_exists "$XIAO_HYSTERIA_SERVICE" && [[ ! -s "$XIAO_STATE_FILE" ]]; then
+    conflicts+=("service:$XIAO_HYSTERIA_SERVICE without state")
+  fi
+  printf '%s\n' "${conflicts[@]:-}"
+}
+
+xiao_backup_conflict_path() {
+  local item="$1" stamp="$2" src dest
+  case "$item" in
+    path:*) src="${item#path:}" ;;
+    service:*) src="/etc/systemd/system/${item#service:}" ;;
+    *) return 0 ;;
+  esac
+  [[ -e "$src" ]] || return 0
+  dest="$XIAO_BACKUP_DIR/$stamp$(tr '/' '_' <<<"$src")"
+  cp -a "$src" "$dest"
+  xiao_state_append_json '.backups' "$(jq -n --arg source "$src" --arg backup "$dest" --arg at "$stamp" '{source:$source, backup:$backup, created_at:$at}')"
+  printf '  - %s -> %s\n' "$src" "$dest"
+}
+
+xiao_guard_existing_environment() {
+  local force="$1" stamp conflicts item
+  mapfile -t conflicts < <(xiao_detect_conflicts)
+  [[ "${#conflicts[@]}" -eq 0 || -z "${conflicts[0]:-}" ]] && return 0
+  if [[ "$force" != "true" ]]; then
+    printf '\n检测到现有Xray、Hysteria2或3X-UI环境。为避免覆盖已有节点，本次安装已取消。\n\n' >&2
+    printf '检测结果：\n' >&2
+    printf '  - %s\n' "${conflicts[@]}" >&2
+    printf '\n如确认要在备份后继续，请显式使用 --force-replace。\n' >&2
+    exit 1
+  fi
+  stamp="$(date '+%Y%m%d-%H%M%S')"
+  xiao_info "已启用 --force-replace，先创建备份并列出检测对象。"
+  printf '准备替换或绕过的对象：\n'
+  printf '  - %s\n' "${conflicts[@]}"
+  printf '备份路径：%s\n' "$XIAO_BACKUP_DIR"
+  for item in "${conflicts[@]}"; do
+    xiao_backup_conflict_path "$item" "$stamp"
+  done
+  xiao_state_set_bool '.force_replace' true
+}
+
+xiao_abort_on_conflicts_without_force() {
+  local force="$1" conflicts
+  mapfile -t conflicts < <(xiao_detect_conflicts)
+  [[ "${#conflicts[@]}" -eq 0 || -z "${conflicts[0]:-}" ]] && return 0
+  [[ "$force" == "true" ]] && return 0
+  printf '\n检测到现有Xray、Hysteria2或3X-UI环境。为避免覆盖已有节点，本次安装已取消。\n\n' >&2
+  printf '检测结果：\n' >&2
+  printf '  - %s\n' "${conflicts[@]}" >&2
+  printf '\n如确认要在备份后继续，请显式使用 --force-replace。\n' >&2
+  exit 1
+}
+
+xiao_restore_backups() {
+  [[ -s "$XIAO_STATE_FILE" ]] || return 0
+  jq -c '.backups[]?' "$XIAO_STATE_FILE" | while read -r backup; do
+    local source copy
+    source="$(jq -r '.source' <<<"$backup")"
+    copy="$(jq -r '.backup' <<<"$backup")"
+    [[ -e "$copy" ]] || continue
+    rm -rf "$source"
+    cp -a "$copy" "$source"
+  done
+}
+
+xiao_rollback_if_force() {
+  if [[ "$(xiao_state_get '.force_replace')" == "true" ]]; then
+    xiao_warn "新服务验证失败，正在按备份记录回滚。"
+    xiao_restore_backups
+  fi
+}
+
+xiao_cleanup_failed_install() {
+  xiao_require_standard_project_paths
+  xiao_warn "首次安装未完成，正在清理本次创建的 Xiao 资源。"
+
+  if [[ -s "$XIAO_STATE_FILE" ]] && jq empty "$XIAO_STATE_FILE" >/dev/null 2>&1; then
+    xiao_rollback_if_force || xiao_warn "部分冲突备份未能自动恢复，请检查：$XIAO_BACKUP_DIR"
+    xiao_firewall_remove_recorded ||
+      xiao_warn "部分防火墙规则未能自动撤销，请根据安装输出手动检查。"
+  fi
+
+  systemctl disable --now "$XIAO_XRAY_SERVICE" >/dev/null 2>&1 || true
+  systemctl disable --now "$XIAO_HYSTERIA_SERVICE" >/dev/null 2>&1 || true
+  rm -f -- "/etc/systemd/system/$XIAO_XRAY_SERVICE" "/etc/systemd/system/$XIAO_HYSTERIA_SERVICE"
+  systemctl daemon-reload >/dev/null 2>&1 || true
+
+  if [[ -s "$XIAO_STATE_FILE" ]] && jq empty "$XIAO_STATE_FILE" >/dev/null 2>&1; then
+    xiao_remove_recorded_service_users
+  fi
+  rm -f -- "$XIAO_COMMAND"
+  rm -rf -- "$XIAO_ROOT"
+}
+
+# --- upstream: lib/users.sh ---
+xiao_ensure_service_user() {
+  local user="$1"
+  if id "$user" >/dev/null 2>&1; then
+    getent group "$user" >/dev/null 2>&1 ||
+      xiao_die "现有服务账户缺少同名组，拒绝修改该账户：$user"
+    return 0
+  fi
+  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$user"
+  xiao_state_append_json '.users.created' "$(jq -n --arg user "$user" '$user')"
+}
+
+xiao_remove_recorded_service_users() {
+  local user
+  [[ -s "$XIAO_STATE_FILE" ]] || return 0
+  while IFS= read -r user; do
+    case "$user" in
+      "$XIAO_XRAY_USER"|"$XIAO_HYSTERIA_USER")
+        if ! userdel "$user" >/dev/null 2>&1; then
+          xiao_warn "无法删除本项目记录的服务账户：$user"
+        fi
+        ;;
+    esac
+  done < <(jq -r '.users.created[]?' "$XIAO_STATE_FILE")
+}
+
+# --- upstream: lib/permissions.sh ---
+xiao_require_permission_scope() {
+  [[ "$XIAO_ROOT" == "/opt/xiao" ]] ||
+    xiao_die "拒绝修改非标准项目目录权限：$XIAO_ROOT"
+  [[ "$XIAO_BIN_DIR" == "$XIAO_ROOT/bin" &&
+    "$XIAO_CONFIG_DIR" == "$XIAO_ROOT/config" &&
+    "$XIAO_XRAY_CONFIG_DIR" == "$XIAO_CONFIG_DIR/xray" &&
+    "$XIAO_HYSTERIA_CONFIG_DIR" == "$XIAO_CONFIG_DIR/hysteria2" &&
+    "$XIAO_CERT_DIR" == "$XIAO_ROOT/certs" &&
+    "$XIAO_OUTPUT_DIR" == "$XIAO_ROOT/output" &&
+    "$XIAO_LOG_DIR" == "$XIAO_ROOT/logs" &&
+    "$XIAO_XRAY_LOG_DIR" == "$XIAO_LOG_DIR/xray" &&
+    "$XIAO_HYSTERIA_LOG_DIR" == "$XIAO_LOG_DIR/hysteria2" ]] ||
+    xiao_die "项目运行时路径不一致，拒绝修改权限。"
+}
+
+xiao_require_managed_path() {
+  local path="$1"
+  local current
+
+  case "$path" in
+    "$XIAO_ROOT"|"$XIAO_ROOT"/*) ;;
+    *) xiao_die "路径超出项目目录，拒绝修改权限：$path" ;;
+  esac
+
+  current="$path"
+  while [[ "$current" == "$XIAO_ROOT" || "$current" == "$XIAO_ROOT"/* ]]; do
+    [[ ! -L "$current" ]] || xiao_die "检测到项目路径符号链接，拒绝修改权限：$current"
+    [[ "$current" == "$XIAO_ROOT" ]] && break
+    current="${current%/*}"
+  done
+}
+
+xiao_set_owner_mode() {
+  local path="$1" owner="$2" mode="$3"
+
+  xiao_require_managed_path "$path"
+  [[ -e "$path" ]] || return 0
+  chown "$owner" "$path"
+  chmod "$mode" "$path"
+}
+
+xiao_ensure_service_log_file() {
+  local path="$1" owner="$2"
+
+  xiao_require_managed_path "$path"
+  if [[ ! -e "$path" ]]; then
+    touch "$path"
+  fi
+  xiao_set_owner_mode "$path" "$owner" 0640
+}
+
+xiao_apply_xray_permissions() {
+  xiao_require_permission_scope
+  xiao_set_owner_mode "$XIAO_XRAY_CONFIG_DIR" "root:$XIAO_XRAY_USER" 0750
+  xiao_set_owner_mode "$XIAO_XRAY_CONFIG_DIR/config.json" "root:$XIAO_XRAY_USER" 0640
+  xiao_set_owner_mode "$XIAO_XRAY_LOG_DIR" "$XIAO_XRAY_USER:$XIAO_XRAY_USER" 0750
+  xiao_ensure_service_log_file "$XIAO_XRAY_LOG_DIR/access.log" "$XIAO_XRAY_USER:$XIAO_XRAY_USER"
+  xiao_ensure_service_log_file "$XIAO_XRAY_LOG_DIR/error.log" "$XIAO_XRAY_USER:$XIAO_XRAY_USER"
+}
+
+xiao_apply_hysteria_permissions() {
+  xiao_require_permission_scope
+  xiao_set_owner_mode "$XIAO_HYSTERIA_CONFIG_DIR" "root:$XIAO_HYSTERIA_USER" 0750
+  xiao_set_owner_mode "$XIAO_HYSTERIA_CONFIG_DIR/config.yaml" "root:$XIAO_HYSTERIA_USER" 0640
+  xiao_set_owner_mode "$XIAO_CERT_DIR" "root:$XIAO_HYSTERIA_USER" 0750
+  xiao_set_owner_mode "$XIAO_CERT_DIR/hysteria2.crt" "root:$XIAO_HYSTERIA_USER" 0640
+  xiao_set_owner_mode "$XIAO_CERT_DIR/hysteria2.key" "root:$XIAO_HYSTERIA_USER" 0640
+  xiao_set_owner_mode "$XIAO_HYSTERIA_LOG_DIR" "$XIAO_HYSTERIA_USER:$XIAO_HYSTERIA_USER" 0750
+}
+
+xiao_apply_output_permissions() {
+  local file
+
+  xiao_require_permission_scope
+  xiao_set_owner_mode "$XIAO_OUTPUT_DIR" root:root 0700
+  for file in "$XIAO_OUTPUT_DIR"/*; do
+    [[ -e "$file" || -L "$file" ]] || continue
+    xiao_require_managed_path "$file"
+    if [[ -f "$file" && ! -L "$file" ]]; then
+      chown root:root "$file"
+      chmod 0600 "$file"
+    fi
+  done
+}
+
+xiao_apply_runtime_permissions() {
+  xiao_require_permission_scope
+
+  xiao_set_owner_mode "$XIAO_ROOT" root:root 0751
+  xiao_set_owner_mode "$XIAO_BIN_DIR" root:root 0751
+  xiao_set_owner_mode "$XIAO_CONFIG_DIR" root:root 0751
+  xiao_set_owner_mode "$XIAO_LOG_DIR" root:root 0751
+  xiao_set_owner_mode "$XIAO_BIN_DIR/xray" root:root 0755
+  xiao_set_owner_mode "$XIAO_BIN_DIR/hysteria" root:root 0755
+
+  xiao_apply_xray_permissions
+  xiao_apply_hysteria_permissions
+  xiao_apply_output_permissions
+}
+
+# --- upstream: lib/download.sh ---
+xiao_sha256() {
+  sha256sum "$1" | awk '{print $1}'
+}
+
+xiao_verify_sha256() {
+  local file="$1" expected="$2" actual
+  [[ -n "$expected" ]] || xiao_die "缺少 SHA-256 校验值：$file"
+  actual="$(xiao_sha256 "$file")"
+  [[ "$actual" == "$expected" ]] || xiao_die "SHA-256 校验失败：$file expected=$expected actual=$actual"
+}
+
+xiao_download() {
+  local url="$1" dest="$2"
+  curl -fL --retry 3 --connect-timeout 12 "$url" -o "$dest"
+}
+
+xiao_install_xray_binary() (
+  local asset url dgst_url tmp expected binary_sha replacement exit_code
+  local recorded_version recorded_binary_sha actual_binary_sha
+  xiao_require_permission_scope
+  xiao_require_managed_path "$XIAO_BIN_DIR/xray"
+  if [[ -x "$XIAO_BIN_DIR/xray" ]]; then
+    recorded_version="$(xiao_state_get '.binaries.xray.version')"
+    recorded_binary_sha="$(xiao_state_get '.binaries.xray.binary_sha256')"
+    actual_binary_sha="$(xiao_sha256 "$XIAO_BIN_DIR/xray")"
+    if [[ "$recorded_version" == "$XRAY_VERSION" &&
+      -n "$recorded_binary_sha" &&
+      "$actual_binary_sha" == "$recorded_binary_sha" ]]; then
+      xiao_set_owner_mode "$XIAO_BIN_DIR/xray" root:root 0755
+      return 0
+    fi
+    xiao_warn "现有 Xray 版本或二进制哈希与状态记录不匹配，将下载固定版本重新校验。"
+  fi
+  asset="$(xiao_xray_asset)"
+  url="https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$asset"
+  dgst_url="$url.dgst"
+  tmp="$(mktemp -d)"
+  replacement="$XIAO_BIN_DIR/.xray.new.$$"
+  trap 'exit_code=$?; rm -f -- "$replacement"; rm -rf -- "$tmp"; exit "$exit_code"' EXIT
+  xiao_info "下载固定版本 Xray：$XRAY_VERSION / $asset"
+  xiao_download "$url" "$tmp/$asset"
+  xiao_download "$dgst_url" "$tmp/$asset.dgst"
+  expected="$(grep -m1 '^SHA2-256=' "$tmp/$asset.dgst" | sed -E 's/^SHA2-256=[[:space:]]*//' | tr -d '[:space:]')"
+  xiao_verify_sha256 "$tmp/$asset" "$expected"
+  unzip -q "$tmp/$asset" -d "$tmp/xray"
+  install -o root -g root -m 0755 "$tmp/xray/xray" "$replacement"
+  binary_sha="$(xiao_sha256 "$replacement")"
+  mv -f "$replacement" "$XIAO_BIN_DIR/xray"
+  jq --arg version "$XRAY_VERSION" --arg asset "$asset" --arg sha "$expected" --arg binary_sha "$binary_sha" \
+    '.binaries.xray={version:$version,asset:$asset,sha256:$sha,binary_sha256:$binary_sha,path:"/opt/xiao/bin/xray"}' \
+    "$XIAO_STATE_FILE" > "$tmp/state"
+  install -o root -g root -m 0600 "$tmp/state" "$XIAO_STATE_FILE"
+)
+
+xiao_install_hysteria_binary() (
+  local asset url hashes_url tmp expected binary_sha replacement exit_code
+  local recorded_version recorded_binary_sha actual_binary_sha
+  xiao_require_permission_scope
+  xiao_require_managed_path "$XIAO_BIN_DIR/hysteria"
+  if [[ -x "$XIAO_BIN_DIR/hysteria" ]]; then
+    recorded_version="$(xiao_state_get '.binaries.hysteria2.version')"
+    recorded_binary_sha="$(xiao_state_get '.binaries.hysteria2.binary_sha256 // .binaries.hysteria2.sha256')"
+    actual_binary_sha="$(xiao_sha256 "$XIAO_BIN_DIR/hysteria")"
+    if [[ "$recorded_version" == "$HYSTERIA_VERSION" &&
+      -n "$recorded_binary_sha" &&
+      "$actual_binary_sha" == "$recorded_binary_sha" ]]; then
+      xiao_set_owner_mode "$XIAO_BIN_DIR/hysteria" root:root 0755
+      return 0
+    fi
+    xiao_warn "现有 Hysteria2 版本或二进制哈希与状态记录不匹配，将下载固定版本重新校验。"
+  fi
+  asset="$(xiao_hysteria_asset)"
+  url="https://github.com/apernet/hysteria/releases/download/$HYSTERIA_VERSION_URL/$asset"
+  hashes_url="https://github.com/apernet/hysteria/releases/download/$HYSTERIA_VERSION_URL/hashes.txt"
+  tmp="$(mktemp -d)"
+  replacement="$XIAO_BIN_DIR/.hysteria.new.$$"
+  trap 'exit_code=$?; rm -f -- "$replacement"; rm -rf -- "$tmp"; exit "$exit_code"' EXIT
+  xiao_info "下载固定版本 Hysteria2：$HYSTERIA_VERSION / $asset"
+  xiao_download "$url" "$tmp/$asset"
+  xiao_download "$hashes_url" "$tmp/hashes.txt"
+  expected="$(awk -v asset="build/$asset" '$2 == asset {print $1; exit}' "$tmp/hashes.txt")"
+  xiao_verify_sha256 "$tmp/$asset" "$expected"
+  install -o root -g root -m 0755 "$tmp/$asset" "$replacement"
+  binary_sha="$(xiao_sha256 "$replacement")"
+  mv -f "$replacement" "$XIAO_BIN_DIR/hysteria"
+  jq --arg version "$HYSTERIA_VERSION" --arg asset "$asset" --arg sha "$expected" --arg binary_sha "$binary_sha" \
+    '.binaries.hysteria2={version:$version,asset:$asset,sha256:$sha,binary_sha256:$binary_sha,path:"/opt/xiao/bin/hysteria"}' \
+    "$XIAO_STATE_FILE" > "$tmp/state"
+  install -o root -g root -m 0600 "$tmp/state" "$XIAO_STATE_FILE"
+)
+
+# --- upstream: lib/firewall.sh ---
+xiao_firewall_detect() {
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi '^Status: active'; then
+    printf 'ufw\n'
+  elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    printf 'firewalld\n'
+  elif command -v nft >/dev/null 2>&1 && nft list ruleset 2>/dev/null | grep -q .; then
+    printf 'nftables\n'
+  elif command -v iptables >/dev/null 2>&1 && iptables -S 2>/dev/null | grep -q -- '^-A'; then
+    printf 'iptables\n'
+  else
+    printf 'none\n'
+  fi
+}
+
+xiao_firewall_record_rule() {
+  local kind="$1" value="$2"
+  xiao_state_append_json '.firewall.created_rules' "$(jq -n --arg kind "$kind" --arg value "$value" '{kind:$kind,value:$value}')"
+}
+
+xiao_firewall_apply_port() {
+  local port="$1" proto="$2" label="$3" mode="$4" detected
+  detected="$(xiao_firewall_detect)"
+  xiao_state_set_string '.firewall.detected' "$detected"
+  xiao_state_set_string '.firewall.mode' "$mode"
+  if [[ "$mode" == "none" ]]; then
+    xiao_warn "已指定 --no-firewall，未修改防火墙。请手动放行 ${port}/$(xiao_proto_upper "$proto")。"
+    return 0
+  fi
+  case "$detected" in
+    ufw)
+      if ! ufw status numbered | grep -Fq "${port}/${proto}"; then
+        ufw allow "$port/$proto" comment "$label"
+        xiao_firewall_record_rule ufw "$port/$proto"
+      fi
+      ;;
+    firewalld)
+      if ! firewall-cmd --query-port="$port/$proto" >/dev/null 2>&1; then
+        firewall-cmd --add-port="$port/$proto" --permanent
+        firewall-cmd --reload
+        xiao_firewall_record_rule firewalld "$port/$proto"
+      fi
+      ;;
+    nftables|iptables)
+      xiao_warn "检测到自定义 $detected 规则，默认不自动修改。请确认放行 ${port}/$(xiao_proto_upper "$proto")。"
+      printf '参考命令：iptables -I INPUT -p %s --dport %s -j ACCEPT\n' "$proto" "$port"
+      ;;
+    none)
+      xiao_warn "未检测到活动防火墙，脚本不会启用防火墙。请同时检查 VPS 云防火墙。"
+      ;;
+  esac
+}
+
+xiao_firewall_remove_recorded() {
+  [[ -s "$XIAO_STATE_FILE" ]] || return 0
+  jq -c '.firewall.created_rules[]?' "$XIAO_STATE_FILE" | while read -r rule; do
+    local kind value
+    kind="$(jq -r '.kind' <<<"$rule")"
+    value="$(jq -r '.value' <<<"$rule")"
+    case "$kind" in
+      ufw)
+        if command -v ufw >/dev/null 2>&1; then
+          ufw delete allow "$value" || true
+        fi
+        ;;
+      firewalld)
+        if command -v firewall-cmd >/dev/null 2>&1; then
+          if firewall-cmd --remove-port="$value" --permanent; then
+            firewall-cmd --reload || true
+          fi
+        fi
+        ;;
+    esac
+  done
+}
+
+# --- upstream: lib/service.sh ---
+# --- standalone runtime persistence glue ---
+xiao_emit_runtime_script() {
+  local destination="$1"
+  local function_name
+
+  [[ -n "$destination" ]] || {
+    printf 'Error: managed script destination is empty.\n' >&2
+    return 1
+  }
+
+  {
+    cat <<'XIAO_RUNTIME_HEADER'
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Generated by the Xiao Node Installer single-file installer.
+# This file is self-contained and does not source repository-side libraries.
+
+XIAO_NAME="Xiao Node Installer"
+XIAO_VERSION="${XIAO_VERSION:-0.1.0}"
+XIAO_ROOT="${XIAO_ROOT:-/opt/xiao}"
+XIAO_BIN_DIR="$XIAO_ROOT/bin"
+XIAO_CONFIG_DIR="$XIAO_ROOT/config"
+XIAO_XRAY_CONFIG_DIR="$XIAO_CONFIG_DIR/xray"
+XIAO_HYSTERIA_CONFIG_DIR="$XIAO_CONFIG_DIR/hysteria2"
+XIAO_CERT_DIR="$XIAO_ROOT/certs"
+XIAO_OUTPUT_DIR="$XIAO_ROOT/output"
+XIAO_LOG_DIR="$XIAO_ROOT/logs"
+XIAO_XRAY_LOG_DIR="$XIAO_LOG_DIR/xray"
+XIAO_HYSTERIA_LOG_DIR="$XIAO_LOG_DIR/hysteria2"
+XIAO_BACKUP_DIR="$XIAO_ROOT/backup"
+XIAO_STATE_FILE="$XIAO_ROOT/state.json"
+XIAO_COMMAND="/usr/local/bin/xiao"
+
+XIAO_XRAY_SERVICE="xiao-xray.service"
+XIAO_HYSTERIA_SERVICE="xiao-hysteria2.service"
+XIAO_XRAY_USER="xiao-xray"
+XIAO_HYSTERIA_USER="xiao-hysteria"
+
+XRAY_VERSION="${XRAY_VERSION:-v26.3.27}"
+HYSTERIA_VERSION="${HYSTERIA_VERSION:-app/v2.6.5}"
+HYSTERIA_VERSION_URL="${HYSTERIA_VERSION_URL:-app%2Fv2.6.5}"
+
+REALITY_DEFAULT_SNI="www.cloudflare.com"
+REALITY_DEFAULT_TARGET="www.cloudflare.com:443"
+REALITY_FINGERPRINT="chrome"
+HYSTERIA_DEFAULT_SNI="xiao.local"
+
+XIAO_TESTED_MIHOMO_VERSION="${XIAO_TESTED_MIHOMO_VERSION:-v1.19.28}"
+XIAO_TESTED_SING_BOX_LEGACY_VERSION="${XIAO_TESTED_SING_BOX_LEGACY_VERSION:-v1.10.7}"
+XIAO_TESTED_SING_BOX_MODERN_VERSION="${XIAO_TESTED_SING_BOX_MODERN_VERSION:-v1.13.12}"
+
+REALITY_TCP_CANDIDATES="443 8443 2083 2087 2096"
+HYSTERIA_UDP_CANDIDATES="443 8443 2053 2083 2087 2096"
+
+XIAO_RUNTIME_HEADER
+
+    while IFS= read -r function_name; do
+      case "$function_name" in
+        xiao_*)
+          declare -f "$function_name"
+          printf '\n'
+          ;;
+      esac
+    done < <(declare -F | awk '{print $3}' | LC_ALL=C sort)
+
+    cat <<'XIAO_RUNTIME_FOOTER'
+if [[ "${BASH_SOURCE[0]:-}" == "$0" || -z "${BASH_SOURCE[0]:-}" ]]; then
+  xiao_main "$@"
+fi
+XIAO_RUNTIME_FOOTER
+  } > "$destination"
+}
+xiao_render_xray_unit() {
+  cat <<EOF
+[Unit]
+Description=Xiao Node Installer Xray Reality
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=$XIAO_XRAY_USER
+Group=$XIAO_XRAY_USER
+ExecStart=$XIAO_BIN_DIR/xray run -config $XIAO_XRAY_CONFIG_DIR/config.json
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$XIAO_XRAY_LOG_DIR
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+xiao_render_hysteria_unit() {
+  cat <<EOF
+[Unit]
+Description=Xiao Node Installer Hysteria2
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=$XIAO_HYSTERIA_USER
+Group=$XIAO_HYSTERIA_USER
+ExecStart=$XIAO_BIN_DIR/hysteria server -c $XIAO_HYSTERIA_CONFIG_DIR/config.yaml
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$XIAO_HYSTERIA_LOG_DIR
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+xiao_write_systemd_units() {
+  xiao_render_xray_unit > "/etc/systemd/system/$XIAO_XRAY_SERVICE"
+  xiao_render_hysteria_unit > "/etc/systemd/system/$XIAO_HYSTERIA_SERVICE"
+  systemctl daemon-reload
+}
+
+xiao_validate_xray_service_account() {
+  command -v runuser >/dev/null 2>&1 || {
+    xiao_error "缺少 runuser，无法验证 Xray 服务账户。"
+    return 1
+  }
+  runuser -u "$XIAO_XRAY_USER" -- test -x "$XIAO_BIN_DIR/xray" || {
+    xiao_error "Xray 服务账户无法执行二进制：$XIAO_BIN_DIR/xray"
+    return 1
+  }
+  runuser -u "$XIAO_XRAY_USER" -- test -r "$XIAO_XRAY_CONFIG_DIR/config.json" || {
+    xiao_error "Xray 服务账户无法读取配置：$XIAO_XRAY_CONFIG_DIR/config.json"
+    return 1
+  }
+  runuser -u "$XIAO_XRAY_USER" -- "$XIAO_BIN_DIR/xray" version >/dev/null 2>&1 || {
+    xiao_error "Xray 服务账户执行二进制失败：$XIAO_BIN_DIR/xray"
+    return 1
+  }
+  runuser -u "$XIAO_XRAY_USER" -- "$XIAO_BIN_DIR/xray" run -test \
+    -config "$XIAO_XRAY_CONFIG_DIR/config.json" >/dev/null 2>&1 || {
+    xiao_error "Xray 服务账户配置测试失败：$XIAO_XRAY_CONFIG_DIR/config.json"
+    return 1
+  }
+  if runuser -u "$XIAO_XRAY_USER" -- test -r "$XIAO_CERT_DIR/hysteria2.key"; then
+    xiao_error "Xray 服务账户不应读取 Hysteria2 证书私钥。"
+    return 1
+  fi
+  if runuser -u "$XIAO_XRAY_USER" -- test -r "$XIAO_OUTPUT_DIR/share-links.txt"; then
+    xiao_error "Xray 服务账户不应读取客户端输出。"
+    return 1
+  fi
+}
+
+xiao_validate_hysteria_service_account() {
+  command -v runuser >/dev/null 2>&1 || {
+    xiao_error "缺少 runuser，无法验证 Hysteria2 服务账户。"
+    return 1
+  }
+  runuser -u "$XIAO_HYSTERIA_USER" -- test -x "$XIAO_BIN_DIR/hysteria" || {
+    xiao_error "Hysteria2 服务账户无法执行二进制：$XIAO_BIN_DIR/hysteria"
+    return 1
+  }
+  runuser -u "$XIAO_HYSTERIA_USER" -- test -r "$XIAO_HYSTERIA_CONFIG_DIR/config.yaml" || {
+    xiao_error "Hysteria2 服务账户无法读取配置：$XIAO_HYSTERIA_CONFIG_DIR/config.yaml"
+    return 1
+  }
+  runuser -u "$XIAO_HYSTERIA_USER" -- test -r "$XIAO_CERT_DIR/hysteria2.crt" || {
+    xiao_error "Hysteria2 服务账户无法读取证书：$XIAO_CERT_DIR/hysteria2.crt"
+    return 1
+  }
+  runuser -u "$XIAO_HYSTERIA_USER" -- test -r "$XIAO_CERT_DIR/hysteria2.key" || {
+    xiao_error "Hysteria2 服务账户无法读取证书私钥：$XIAO_CERT_DIR/hysteria2.key"
+    return 1
+  }
+  runuser -u "$XIAO_HYSTERIA_USER" -- "$XIAO_BIN_DIR/hysteria" version >/dev/null 2>&1 || {
+    xiao_error "Hysteria2 服务账户执行二进制失败：$XIAO_BIN_DIR/hysteria"
+    return 1
+  }
+  if runuser -u "$XIAO_HYSTERIA_USER" -- test -r "$XIAO_XRAY_CONFIG_DIR/config.json"; then
+    xiao_error "Hysteria2 服务账户不应读取 Reality 配置。"
+    return 1
+  fi
+  if runuser -u "$XIAO_HYSTERIA_USER" -- test -r "$XIAO_OUTPUT_DIR/share-links.txt"; then
+    xiao_error "Hysteria2 服务账户不应读取客户端输出。"
+    return 1
+  fi
+}
+
+xiao_service_preflight() {
+  case "$1" in
+    "$XIAO_XRAY_SERVICE") xiao_validate_xray_service_account ;;
+    "$XIAO_HYSTERIA_SERVICE") xiao_validate_hysteria_service_account ;;
+    *)
+      xiao_error "未知项目服务，拒绝启动：$1"
+      return 1
+      ;;
+  esac
+}
+
+xiao_service_diagnostics() {
+  local service="$1" log_file="$2"
+
+  {
+    printf '\n===== systemctl status =====\n'
+    systemctl status --no-pager --full "$service" || true
+    printf '\n===== recent journal (50 lines) =====\n'
+    journalctl -u "$service" -n 50 --no-pager || true
+  } >> "$log_file" 2>&1
+  tail -n 80 "$log_file" >&2 || true
+}
+
+xiao_service_enable_start() {
+  local service="$1"
+  local log_file="$XIAO_LOG_DIR/$service.log"
+
+  if ! xiao_service_preflight "$service"; then
+    systemctl stop "$service" >/dev/null 2>&1 || true
+    xiao_service_diagnostics "$service" "$log_file"
+    return 1
+  fi
+  if ! systemctl enable "$service" >"$log_file" 2>&1; then
+    systemctl stop "$service" >/dev/null 2>&1 || true
+    xiao_service_diagnostics "$service" "$log_file"
+    return 1
+  fi
+  systemctl reset-failed "$service" >/dev/null 2>&1 || true
+  if ! systemctl restart "$service" >>"$log_file" 2>&1; then
+    systemctl stop "$service" >/dev/null 2>&1 || true
+    xiao_service_diagnostics "$service" "$log_file"
+    return 1
+  fi
+  if ! systemctl is-active --quiet "$service"; then
+    systemctl stop "$service" >/dev/null 2>&1 || true
+    xiao_service_diagnostics "$service" "$log_file"
+    return 1
+  fi
+}
+
+xiao_install_command() {
+  local app_dir="$XIAO_ROOT/app"
+  local runtime_script="$app_dir/install.sh"
+  local runtime_tmp
+
+  install -d -o root -g root -m 0750 "$app_dir"
+  runtime_tmp="$(mktemp "$app_dir/.xiao.XXXXXX")"
+
+  if ! xiao_emit_runtime_script "$runtime_tmp"; then
+    rm -f -- "$runtime_tmp"
+    xiao_die "Unable to generate the managed single-file script."
+  fi
+  if ! bash -n "$runtime_tmp"; then
+    rm -f -- "$runtime_tmp"
+    xiao_die "The generated managed script failed Bash syntax validation."
+  fi
+
+  install -o root -g root -m 0755 "$runtime_tmp" "$runtime_script"
+  rm -f -- "$runtime_tmp"
+
+  cat > "$XIAO_COMMAND" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+exec "$runtime_script" "\$@"
+EOF
+  chown root:root "$XIAO_COMMAND"
+  chmod 0755 "$XIAO_COMMAND"
+}
+
+# --- upstream: lib/xray.sh ---
+xiao_uuid() {
+  if command -v uuidgen >/dev/null 2>&1; then
+    uuidgen | tr '[:upper:]' '[:lower:]'
+  else
+    od -An -tx1 -N16 /dev/urandom | tr -d ' \n' | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/'
+  fi
+}
+
+xiao_xray_keys() {
+  local output private public
+  if ! output="$("$XIAO_BIN_DIR/xray" x25519 2>/dev/null)"; then
+    xiao_die "无法生成 Reality X25519 密钥。"
+  fi
+  private="$(awk -F':[[:space:]]*' '/^(PrivateKey|Private key):/ {print $2; exit}' <<<"$output")"
+  public="$(awk -F':[[:space:]]*' '/^(Password \(PublicKey\)|Public key):/ {print $2; exit}' <<<"$output")"
+  [[ -n "$private" && -n "$public" ]] || xiao_die "无法生成 Reality X25519 密钥。"
+  printf '%s %s\n' "$private" "$public"
+}
+
+xiao_parse_reality_target() {
+  local target="$1" host port
+  if [[ "$target" == \[*\]:* ]]; then
+    host="${target%%]*}"
+    host="${host#\[}"
+    port="${target##*:}"
+  else
+    [[ "$target" == *:* && "${target%:*}" != *:* ]] || xiao_die "--reality-target 必须使用 HOST:PORT；IPv6 必须写成 [IPv6]:PORT。"
+    host="${target%:*}"
+    port="${target##*:}"
+  fi
+  host="$(xiao_normalize_server_host "$host")"
+  xiao_validate_port "$port"
+  printf '%s %s\n' "$host" "$port"
+}
+
+xiao_validate_reality_sni() {
+  local sni="$1"
+  xiao_is_ascii_domain "$sni" || xiao_die "--reality-sni 必须是与 target 证书匹配的 ASCII/Punycode 域名：$sni"
+}
+
+xiao_reality_probe_target() {
+  local target="$1" sni="$2" target_host target_port connect_host server_host cert_file
+  read -r target_host target_port < <(xiao_parse_reality_target "$target")
+  xiao_validate_reality_sni "$sni"
+  server_host="$(xiao_state_get '.server_host')"
+  if [[ -n "$server_host" && "$(xiao_normalize_server_host "$server_host")" == "$target_host" ]]; then
+    xiao_die "Reality target 不得指向 VPS 自身：$target"
+  fi
+  if command -v getent >/dev/null 2>&1 && [[ -n "$server_host" ]] &&
+    { xiao_is_ipv4 "$server_host" || xiao_is_ipv6 "$server_host"; }; then
+    if {
+      getent ahosts "$target_host" 2>/dev/null || true
+      getent ahostsv6 "$target_host" 2>/dev/null || true
+    } | awk '{print $1}' | grep -Fixq "$server_host"; then
+      xiao_die "Reality target 解析到 VPS 自身地址：$target"
+    fi
+  fi
+  connect_host="$target_host"
+  [[ "$target_host" != *:* ]] || connect_host="[$target_host]"
+  cert_file="$(mktemp)"
+  if ! timeout 15 openssl s_client -connect "$connect_host:$target_port" -servername "$sni" -showcerts </dev/null 2>/dev/null |
+    openssl x509 -outform PEM > "$cert_file"; then
+    rm -f "$cert_file"
+    xiao_die "Reality target TCP/TLS 探测失败：$target（SNI: $sni）。"
+  fi
+  if ! openssl x509 -in "$cert_file" -noout -checkhost "$sni" >/dev/null 2>&1; then
+    rm -f "$cert_file"
+    xiao_die "Reality SNI 不在 target 返回证书的 SAN 中：$sni"
+  fi
+  rm -f "$cert_file"
+}
+
+xiao_xray_render_config() {
+  local uuid="$1" private_key="$2" short_id="$3" port="$4" target="$5" sni="$6"
+  jq -n \
+    --arg log_dir "$XIAO_XRAY_LOG_DIR" --arg uuid "$uuid" --arg private_key "$private_key" \
+    --arg short_id "$short_id" --arg target "$target" --arg sni "$sni" --argjson port "$port" \
+    '{
+      log:{loglevel:"warning",access:($log_dir + "/access.log"),error:($log_dir + "/error.log")},
+      inbounds:[{
+        listen:"0.0.0.0",port:$port,protocol:"vless",
+        settings:{clients:[{id:$uuid,flow:"xtls-rprx-vision"}],decryption:"none"},
+        streamSettings:{network:"tcp",security:"reality",realitySettings:{
+          show:false,target:$target,serverNames:[$sni],privateKey:$private_key,shortIds:[$short_id]
+        }}
+      }],
+      outbounds:[{protocol:"freedom",tag:"direct"}]
+    }'
+}
+
+xiao_configure_xray() {
+  local requested_target="${1:-}" requested_sni="${2:-}"
+  local uuid private_key public_key short_id port existing target sni
+  existing="$(xiao_state_get '.reality.uuid')"
+  uuid="${existing:-$(xiao_uuid)}"
+  private_key="$(xiao_state_get '.reality.private_key')"
+  public_key="$(xiao_state_get '.reality.public_key')"
+  if [[ -z "$private_key" || -z "$public_key" ]]; then
+    read -r private_key public_key < <(xiao_xray_keys)
+  fi
+  short_id="$(xiao_state_get '.reality.short_id')"
+  [[ -n "$short_id" ]] || short_id="$(openssl rand -hex 8)"
+  port="$(xiao_state_get '.reality.port')"
+  [[ -n "$port" ]] || port="$(xiao_choose_port "Reality" tcp)"
+  target="${requested_target:-$(xiao_state_get '.reality.target')}"
+  target="${target:-$REALITY_DEFAULT_TARGET}"
+  sni="${requested_sni:-$(xiao_state_get '.reality.sni')}"
+  sni="${sni:-$REALITY_DEFAULT_SNI}"
+
+  xiao_reality_probe_target "$target" "$sni"
+  if [[ "$target" == "$REALITY_DEFAULT_TARGET" ]]; then
+    xiao_warn "Reality 使用默认 target $target。该站点位于 CDN 后方，存在被扫描后转发无效流量的风险；可用 --reality-target/--reality-sni 覆盖。"
+  fi
+  xiao_xray_render_config "$uuid" "$private_key" "$short_id" "$port" "$target" "$sni" > "$XIAO_XRAY_CONFIG_DIR/config.json"
+  jq empty "$XIAO_XRAY_CONFIG_DIR/config.json"
+  xiao_apply_xray_permissions
+  "$XIAO_BIN_DIR/xray" run -test -config "$XIAO_XRAY_CONFIG_DIR/config.json" >"$XIAO_LOG_DIR/xray-config-test.log" 2>&1 \
+    || xiao_die "Reality 配置测试失败，未启动服务。日志：$XIAO_LOG_DIR/xray-config-test.log"
+
+  xiao_state_set_string '.reality.uuid' "$uuid"
+  xiao_state_set_string '.reality.private_key' "$private_key"
+  xiao_state_set_string '.reality.public_key' "$public_key"
+  xiao_state_set_string '.reality.short_id' "$short_id"
+  xiao_state_set_number '.reality.port' "$port"
+  xiao_state_set_string '.reality.sni' "$sni"
+  xiao_state_set_string '.reality.target' "$target"
+  xiao_state_set_string '.reality.dest' "$target"
+  xiao_state_set_string '.reality.fingerprint' "$REALITY_FINGERPRINT"
+}
+
+# --- upstream: lib/hysteria2.sh ---
+xiao_random_password() {
+  openssl rand -base64 32 | tr -d '=+/[:space:]' | cut -c1-32
+}
+
+xiao_cert_fingerprint_colon() {
+  openssl x509 -noout -fingerprint -sha256 -in "$1" | sed -E 's/^sha256 Fingerprint=//I'
+}
+
+xiao_cert_spki_sha256_base64() {
+  openssl x509 -in "$1" -pubkey -noout |
+    openssl pkey -pubin -outform der |
+    openssl dgst -sha256 -binary |
+    openssl enc -base64 -A
+}
+
+xiao_hysteria_render_config() {
+  local password="$1" port="$2" cert="$3" key="$4"
+  cat <<EOF
+listen: :$port
+tls:
+  cert: $cert
+  key: $key
+auth:
+  type: password
+  password: "$password"
+masquerade:
+  type: proxy
+  proxy:
+    url: https://www.cloudflare.com/
+    rewriteHost: true
+EOF
+}
+
+xiao_configure_hysteria2() {
+  local password port cert key fingerprint spki
+  password="$(xiao_state_get '.hysteria2.password')"
+  [[ -n "$password" ]] || password="$(xiao_random_password)"
+  port="$(xiao_state_get '.hysteria2.port')"
+  [[ -n "$port" ]] || port="$(xiao_choose_port "Hysteria2" udp)"
+
+  cert="$XIAO_CERT_DIR/hysteria2.crt"
+  key="$XIAO_CERT_DIR/hysteria2.key"
+  if [[ ! -s "$cert" || ! -s "$key" ]]; then
+    openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+      -keyout "$key" \
+      -out "$cert" \
+      -subj "/CN=$HYSTERIA_DEFAULT_SNI" \
+      -addext "subjectAltName=DNS:$HYSTERIA_DEFAULT_SNI" >/dev/null 2>&1
+  fi
+  fingerprint="$(xiao_cert_fingerprint_colon "$cert")"
+  spki="$(xiao_cert_spki_sha256_base64 "$cert")"
+  xiao_hysteria_render_config "$password" "$port" "$cert" "$key" > "$XIAO_HYSTERIA_CONFIG_DIR/config.yaml"
+  xiao_apply_hysteria_permissions
+
+  xiao_state_set_string '.hysteria2.password' "$password"
+  xiao_state_set_number '.hysteria2.port' "$port"
+  xiao_state_set_string '.hysteria2.sni' "$HYSTERIA_DEFAULT_SNI"
+  xiao_state_set_string '.hysteria2.cert' "$cert"
+  xiao_state_set_string '.hysteria2.key' "$key"
+  xiao_state_set_string '.hysteria2.cert_fingerprint_sha256' "$fingerprint"
+  xiao_state_set_string '.hysteria2.spki_sha256_base64' "$spki"
+}
+
+# --- upstream: lib/validate.sh ---
+xiao_validate_yaml_basic() {
+  local file="$1"
+  awk '
+    /^[[:space:]]*\t/ { exit 2 }
+    /^[^#[:space:]][^:]*$/ { exit 3 }
+    { next }
+  ' "$file" || xiao_die "YAML 基础语法检查失败：$file"
+}
+
+xiao_validate_outputs() {
+  local file
+  for file in sing-box-outbounds-modern.json sing-box-complete-modern.json sing-box-outbounds-legacy.json sing-box-complete-legacy.json \
+    sing-box-outbounds.json sing-box-complete.json; do
+    jq empty "$XIAO_OUTPUT_DIR/$file"
+  done
+  xiao_validate_yaml_basic "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
+  xiao_validate_yaml_basic "$XIAO_OUTPUT_DIR/mihomo-complete.yaml"
+  for file in share-links.txt reality.txt hysteria2.txt hysteria2-secure.txt hysteria2-compat.txt hysteria2-hy2-alias.txt \
+    subscription-recommended-raw.txt subscription-recommended-base64.txt subscription-compat-raw.txt subscription-compat-base64.txt \
+    subscription-raw.txt subscription-base64.txt mihomo-complete.yaml mihomo-provider.yaml \
+    sing-box-complete-modern.json sing-box-outbounds-modern.json sing-box-complete-legacy.json sing-box-outbounds-legacy.json \
+    sing-box-complete.json sing-box-outbounds.json install-summary.txt; do
+    [[ -s "$XIAO_OUTPUT_DIR/$file" ]] || xiao_die "输出文件缺失或为空：$file"
+  done
+  for file in subscription-recommended-raw.txt subscription-compat-raw.txt subscription-raw.txt; do
+    [[ "$(wc -l < "$XIAO_OUTPUT_DIR/$file" | tr -d ' ')" == "2" ]] || xiao_die "订阅必须恰好包含 2 个节点：$file"
+    [[ "$(cut -d'#' -f2- "$XIAO_OUTPUT_DIR/$file" | sort -u | wc -l | tr -d ' ')" == "2" ]] || xiao_die "订阅包含重复节点名称：$file"
+  done
+  jq -e '.[1].tls.certificate_public_key_sha256 | type == "array" and length == 1' \
+    "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json" >/dev/null
+  jq -e '.[1].tls | has("certificate_public_key_sha256") | not' \
+    "$XIAO_OUTPUT_DIR/sing-box-outbounds-legacy.json" >/dev/null
+  if grep -R "private_key\\|privateKey" "$XIAO_OUTPUT_DIR" >/dev/null 2>&1; then
+    xiao_die "输出目录疑似泄露 Reality 私钥，已停止。"
+  fi
+}
+
+xiao_validate_install() {
+  local reality_port hysteria_port
+  xiao_validate_xray_service_account ||
+    xiao_die "Reality 服务账户验证失败。"
+  xiao_validate_hysteria_service_account ||
+    xiao_die "Hysteria2 服务账户验证失败。"
+  systemctl is-active --quiet "$XIAO_XRAY_SERVICE" || xiao_die "Reality 服务未 active。"
+  systemctl is-active --quiet "$XIAO_HYSTERIA_SERVICE" || xiao_die "Hysteria2 服务未 active。"
+  reality_port="$(xiao_state_get '.reality.port')"
+  hysteria_port="$(xiao_state_get '.hysteria2.port')"
+  xiao_assert_listening "$reality_port" tcp
+  xiao_assert_listening "$hysteria_port" udp
+  xiao_validate_outputs
+}
+
+# --- upstream: lib/output.sh ---
+xiao_is_ipv4() {
+  local host="$1" octet
+  case "$host" in
+    *[!0-9.]*|.*|*.) return 1 ;;
+  esac
+  [[ "$(awk -F. '{print NF}' <<<"$host")" == "4" ]] || return 1
+  while IFS= read -r octet; do
+    [[ -n "$octet" && "$octet" -le 255 ]] || return 1
+  done < <(tr '.' '\n' <<<"$host")
+}
+
+xiao_is_ipv6() {
+  local host="$1"
+  awk -v address="$host" '
+    function valid_ipv4(value, parts, count, i) {
+      count = split(value, parts, ".")
+      if (count != 4) return 0
+      for (i = 1; i <= count; i++) {
+        if (parts[i] !~ /^[0-9]+$/ || parts[i] < 0 || parts[i] > 255) return 0
+      }
+      return 1
+    }
+    BEGIN {
+      if (address !~ /^[0-9A-Fa-f:.]+$/ || address ~ /:::/) exit 1
+      compact = address
+      double_count = gsub(/::/, "", compact)
+      if (double_count > 1) exit 1
+      if (substr(address, 1, 1) == ":" && substr(address, 1, 2) != "::") exit 1
+      if (substr(address, length(address), 1) == ":" && substr(address, length(address) - 1) != "::") exit 1
+      count = split(address, groups, ":")
+      units = 0
+      for (i = 1; i <= count; i++) {
+        if (groups[i] == "") continue
+        if (groups[i] ~ /\./) {
+          if (i != count || !valid_ipv4(groups[i])) exit 1
+          units += 2
+        } else {
+          if (groups[i] !~ /^[0-9A-Fa-f]+$/ || length(groups[i]) > 4) exit 1
+          units++
+        }
+      }
+      if (double_count == 1) exit !(units < 8)
+      exit !(units == 8)
+    }
+  '
+}
+
+xiao_is_ascii_domain() {
+  local host="$1"
+  [[ "${#host}" -le 253 ]] || return 1
+  awk -F. '
+    NF < 2 { exit 1 }
+    {
+      for (i = 1; i <= NF; i++) {
+        if (length($i) < 1 || length($i) > 63) exit 1
+        if ($i !~ /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/) exit 1
+      }
+    }
+  ' <<<"$host"
+}
+
+xiao_normalize_server_host() {
+  local input="${1:-}" host
+  [[ -n "$input" ]] || xiao_die "--server-host 不能为空。"
+  case "$input" in
+    *[[:space:]]*|*://*|*/*|*\?*|*\#*|*@*) xiao_die "--server-host 只能是 IPv4、IPv6 或 ASCII/Punycode 域名，不能包含 URL、路径、空格或端口：$input" ;;
+  esac
+  if [[ "$input" == \[*\] ]]; then
+    host="${input#\[}"
+    host="${host%\]}"
+    xiao_is_ipv6 "$host" || xiao_die "无效的 IPv6 地址：$input"
+  else
+    host="$input"
+    [[ "$host" != *"["* && "$host" != *"]"* ]] || xiao_die "无效的主机地址：$input"
+    if [[ "$host" == *:* ]]; then
+      xiao_is_ipv6 "$host" || xiao_die "--server-host 不得混入端口：$input"
+    elif ! xiao_is_ipv4 "$host" && ! xiao_is_ascii_domain "$host"; then
+      xiao_die "无效的 IPv4、IPv6 或 ASCII/Punycode 域名：$input"
+    fi
+  fi
+  printf '%s\n' "$host"
+}
+
+xiao_uri_host() {
+  local host
+  host="$(xiao_normalize_server_host "$1")"
+  if [[ "$host" == *:* ]]; then
+    printf '[%s]\n' "$host"
+  else
+    printf '%s\n' "$host"
+  fi
+}
+
+xiao_uri_encode() {
+  jq -rn --arg value "$1" '$value|@uri'
+}
+
+xiao_uri_fragment_encode() {
+  xiao_uri_encode "$1"
+}
+
+xiao_yaml_quote() {
+  jq -Rn --arg value "$1" '$value'
+}
+
+xiao_validate_port() {
+  local port="$1"
+  [[ "$port" =~ ^[0-9]+$ ]] || xiao_die "端口必须是数字：$port"
+  [[ "$port" -ge 1 && "$port" -le 65535 ]] || xiao_die "端口超出范围：$port"
+}
+
+xiao_validate_output_state() {
+  local uuid public_key short_id reality_port hysteria_port password fingerprint spki spki_bytes
+  uuid="$(xiao_state_get '.reality.uuid')"
+  public_key="$(xiao_state_get '.reality.public_key')"
+  short_id="$(xiao_state_get '.reality.short_id')"
+  reality_port="$(xiao_state_get '.reality.port')"
+  hysteria_port="$(xiao_state_get '.hysteria2.port')"
+  password="$(xiao_state_get '.hysteria2.password')"
+  fingerprint="$(xiao_state_get '.hysteria2.cert_fingerprint_sha256')"
+  spki="$(xiao_state_get '.hysteria2.spki_sha256_base64')"
+  [[ "$uuid" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] || xiao_die "Reality UUID 为空或格式无效。"
+  [[ -n "$public_key" ]] || xiao_die "Reality public key 不能为空。"
+  [[ "$short_id" =~ ^([0-9A-Fa-f]{2}){1,8}$ ]] || xiao_die "Reality Short ID 必须是 2 到 16 个偶数位十六进制字符。"
+  [[ -n "$password" ]] || xiao_die "Hysteria2 认证密码不能为空。"
+  [[ "$fingerprint" =~ ^([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}$ ]] || xiao_die "Hysteria2 证书 SHA-256 指纹格式无效。"
+  spki_bytes="$(printf '%s' "$spki" | openssl enc -base64 -d -A 2>/dev/null | wc -c | tr -d ' ')"
+  [[ "$spki_bytes" == "32" ]] || xiao_die "Hysteria2 SPKI SHA-256 必须是可解码为 32 字节的 Base64。"
+  [[ "$fingerprint" != "$spki" ]] || xiao_die "证书指纹和 SPKI SHA-256 不得错误地相同。"
+  xiao_validate_port "$reality_port"
+  xiao_validate_port "$hysteria_port"
+}
+
+xiao_prepare_output_state() {
+  local target cert fingerprint spki
+  target="$(xiao_state_get '.reality.target')"
+  [[ -n "$target" ]] || target="$(xiao_state_get '.reality.dest')"
+  target="${target:-$REALITY_DEFAULT_TARGET}"
+  xiao_state_set_string '.reality.target' "$target"
+  if [[ -z "$(xiao_state_get '.reality.fingerprint')" ]]; then
+    # shellcheck disable=SC2153
+    xiao_state_set_string '.reality.fingerprint' "$REALITY_FINGERPRINT"
+  fi
+
+  fingerprint="$(xiao_state_get '.hysteria2.cert_fingerprint_sha256')"
+  spki="$(xiao_state_get '.hysteria2.spki_sha256_base64')"
+  if [[ -z "$fingerprint" || -z "$spki" ]]; then
+    cert="$(xiao_state_get '.hysteria2.cert')"
+    [[ -n "$cert" && -s "$cert" ]] || xiao_die "缺少 Hysteria2 证书，无法迁移证书指纹状态。请运行 repair。"
+    xiao_state_set_string '.hysteria2.cert_fingerprint_sha256' "$(xiao_cert_fingerprint_colon "$cert")"
+    xiao_state_set_string '.hysteria2.spki_sha256_base64' "$(xiao_cert_spki_sha256_base64 "$cert")"
+  fi
+}
+
+xiao_server_host() {
+  local host
+  host="$(xiao_state_get '.server_host')"
+  [[ -n "$host" ]] || host="$(xiao_detect_public_host)"
+  [[ -n "$host" ]] || xiao_die "无法检测 VPS 公网地址，请使用 --server-host 指定。"
+  host="$(xiao_normalize_server_host "$host")"
+  xiao_state_set_string '.server_host' "$host"
+  printf '%s\n' "$host"
+}
+
+xiao_reality_link() {
+  local host uuid port public_key short_id sni fingerprint fragment
+  host="$(xiao_uri_host "$(xiao_server_host)")"
+  uuid="$(xiao_uri_encode "$(xiao_state_get '.reality.uuid')")"
+  port="$(xiao_state_get '.reality.port')"
+  public_key="$(xiao_uri_encode "$(xiao_state_get '.reality.public_key')")"
+  short_id="$(xiao_uri_encode "$(xiao_state_get '.reality.short_id')")"
+  sni="$(xiao_uri_encode "$(xiao_state_get '.reality.sni')")"
+  fingerprint="$(xiao_uri_encode "$(xiao_state_get '.reality.fingerprint')")"
+  fragment="$(xiao_uri_fragment_encode 'Xiao-Reality')"
+  printf 'vless://%s@%s:%s?encryption=%s&security=%s&sni=%s&fp=%s&pbk=%s&sid=%s&type=%s&flow=%s#%s\n' \
+    "$uuid" "$host" "$port" "$(xiao_uri_encode none)" "$(xiao_uri_encode reality)" "$sni" "$fingerprint" \
+    "$public_key" "$short_id" "$(xiao_uri_encode tcp)" "$(xiao_uri_encode xtls-rprx-vision)" "$fragment"
+}
+
+xiao_hysteria_link_for_scheme() {
+  local scheme="$1" secure="$2" node_name="$3" host password port sni pin fragment
+  host="$(xiao_uri_host "$(xiao_server_host)")"
+  password="$(xiao_uri_encode "$(xiao_state_get '.hysteria2.password')")"
+  port="$(xiao_state_get '.hysteria2.port')"
+  sni="$(xiao_uri_encode "$(xiao_state_get '.hysteria2.sni')")"
+  pin="$(xiao_uri_encode "$(xiao_state_get '.hysteria2.cert_fingerprint_sha256')")"
+  fragment="$(xiao_uri_fragment_encode "$node_name")"
+  if [[ "$secure" == "true" ]]; then
+    printf '%s://%s@%s:%s/?sni=%s&insecure=1&pinSHA256=%s#%s\n' "$scheme" "$password" "$host" "$port" "$sni" "$pin" "$fragment"
+  else
+    printf '%s://%s@%s:%s/?sni=%s&insecure=1#%s\n' "$scheme" "$password" "$host" "$port" "$sni" "$fragment"
+  fi
+}
+
+xiao_write_mihomo() {
+  local host reality_port hysteria_port uuid public_key short_id password reality_sni reality_fingerprint hysteria_sni pin
+  host="$(xiao_server_host)"
+  reality_port="$(xiao_state_get '.reality.port')"
+  hysteria_port="$(xiao_state_get '.hysteria2.port')"
+  uuid="$(xiao_state_get '.reality.uuid')"
+  public_key="$(xiao_state_get '.reality.public_key')"
+  short_id="$(xiao_state_get '.reality.short_id')"
+  password="$(xiao_state_get '.hysteria2.password')"
+  reality_sni="$(xiao_state_get '.reality.sni')"
+  reality_fingerprint="$(xiao_state_get '.reality.fingerprint')"
+  hysteria_sni="$(xiao_state_get '.hysteria2.sni')"
+  pin="$(xiao_state_get '.hysteria2.cert_fingerprint_sha256')"
+
+  cat > "$XIAO_OUTPUT_DIR/mihomo-provider.yaml" <<EOF
+proxies:
+  - name: $(xiao_yaml_quote 'Xiao-Reality')
+    type: vless
+    server: $(xiao_yaml_quote "$host")
+    port: $reality_port
+    uuid: $(xiao_yaml_quote "$uuid")
+    network: tcp
+    tls: true
+    udp: true
+    flow: xtls-rprx-vision
+    packet-encoding: xudp
+    servername: $(xiao_yaml_quote "$reality_sni")
+    client-fingerprint: $(xiao_yaml_quote "$reality_fingerprint")
+    reality-opts:
+      public-key: $(xiao_yaml_quote "$public_key")
+      short-id: $(xiao_yaml_quote "$short_id")
+  - name: $(xiao_yaml_quote 'Xiao-Hysteria2')
+    type: hysteria2
+    server: $(xiao_yaml_quote "$host")
+    port: $hysteria_port
+    password: $(xiao_yaml_quote "$password")
+    sni: $(xiao_yaml_quote "$hysteria_sni")
+    skip-cert-verify: true
+    fingerprint: $(xiao_yaml_quote "$pin")
+EOF
+
+  {
+    cat <<'EOF'
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+EOF
+    cat "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
+    cat <<'EOF'
+proxy-groups:
+  - name: "PROXY"
+    type: select
+    proxies:
+      - "Xiao-Reality"
+      - "Xiao-Hysteria2"
+      - "DIRECT"
+rules:
+  - "MATCH,PROXY"
+EOF
+  } > "$XIAO_OUTPUT_DIR/mihomo-complete.yaml"
+}
+
+xiao_write_sing_box_variant() {
+  local variant="$1" outbounds_file="$2" complete_file="$3"
+  local host reality_port hysteria_port uuid public_key short_id password reality_sni reality_fingerprint hysteria_sni spki
+  host="$(xiao_server_host)"
+  reality_port="$(xiao_state_get '.reality.port')"
+  hysteria_port="$(xiao_state_get '.hysteria2.port')"
+  uuid="$(xiao_state_get '.reality.uuid')"
+  public_key="$(xiao_state_get '.reality.public_key')"
+  short_id="$(xiao_state_get '.reality.short_id')"
+  password="$(xiao_state_get '.hysteria2.password')"
+  reality_sni="$(xiao_state_get '.reality.sni')"
+  reality_fingerprint="$(xiao_state_get '.reality.fingerprint')"
+  hysteria_sni="$(xiao_state_get '.hysteria2.sni')"
+  spki="$(xiao_state_get '.hysteria2.spki_sha256_base64')"
+
+  jq -n \
+    --arg variant "$variant" --arg host "$host" \
+    --argjson reality_port "$reality_port" --argjson hysteria_port "$hysteria_port" \
+    --arg uuid "$uuid" --arg public_key "$public_key" --arg short_id "$short_id" \
+    --arg password "$password" --arg reality_sni "$reality_sni" --arg reality_fingerprint "$reality_fingerprint" \
+    --arg hysteria_sni "$hysteria_sni" --arg spki "$spki" \
+    '[
+      {type:"vless",tag:"Xiao-Reality",server:$host,server_port:$reality_port,uuid:$uuid,flow:"xtls-rprx-vision",packet_encoding:"xudp",tls:{enabled:true,server_name:$reality_sni,utls:{enabled:true,fingerprint:$reality_fingerprint},reality:{enabled:true,public_key:$public_key,short_id:$short_id}}},
+      {type:"hysteria2",tag:"Xiao-Hysteria2",server:$host,server_port:$hysteria_port,password:$password,tls:({enabled:true,server_name:$hysteria_sni,insecure:true} + if $variant == "modern" then {certificate_public_key_sha256:[$spki]} else {} end)}
+    ]' > "$outbounds_file"
+
+  jq -n --slurpfile outbounds "$outbounds_file" \
+    '{log:{level:"info"},inbounds:[{type:"mixed",tag:"mixed-in",listen:"127.0.0.1",listen_port:2080}],outbounds:($outbounds[0] + [{type:"direct",tag:"direct"}]),route:{rules:[],final:"Xiao-Reality"}}' \
+    > "$complete_file"
+}
+
+xiao_write_sing_box() {
+  xiao_write_sing_box_variant modern \
+    "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json" "$XIAO_OUTPUT_DIR/sing-box-complete-modern.json"
+  xiao_write_sing_box_variant legacy \
+    "$XIAO_OUTPUT_DIR/sing-box-outbounds-legacy.json" "$XIAO_OUTPUT_DIR/sing-box-complete-legacy.json"
+  cp "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json" "$XIAO_OUTPUT_DIR/sing-box-outbounds.json"
+  cp "$XIAO_OUTPUT_DIR/sing-box-complete-modern.json" "$XIAO_OUTPUT_DIR/sing-box-complete.json"
+}
+
+xiao_write_subscription_pair() {
+  local raw_file="$1" base64_file="$2" reality_link="$3" hysteria_link="$4"
+  printf '%s\n%s\n' "$reality_link" "$hysteria_link" > "$raw_file"
+  base64 < "$raw_file" | tr -d '\n' > "$base64_file"
+  printf '\n' >> "$base64_file"
+}
+
+xiao_generate_outputs() {
+  local reality_link hy2_secure hy2_compat hy2_alias previous_umask legacy_bad_qr
+  previous_umask="$(umask)"
+  umask 077
+  install -d -m 0700 "$XIAO_OUTPUT_DIR"
+  legacy_bad_qr="$XIAO_OUTPUT_DIR/hysteria2-q.png"
+  xiao_require_managed_path "$legacy_bad_qr"
+  if [[ -f "$legacy_bad_qr" && ! -L "$legacy_bad_qr" ]]; then
+    rm -f "$legacy_bad_qr"
+  fi
+  xiao_prepare_output_state
+  xiao_validate_output_state
+  reality_link="$(xiao_reality_link)"
+  hy2_secure="$(xiao_hysteria_link_for_scheme hysteria2 true 'Xiao-Hysteria2-Secure')"
+  hy2_compat="$(xiao_hysteria_link_for_scheme hysteria2 false 'Xiao-Hysteria2-Compat')"
+  hy2_alias="$(xiao_hysteria_link_for_scheme hy2 false 'Xiao-Hysteria2-Alias')"
+
+  printf '%s\n' "$reality_link" > "$XIAO_OUTPUT_DIR/reality.txt"
+  printf '%s\n' "$hy2_secure" > "$XIAO_OUTPUT_DIR/hysteria2-secure.txt"
+  printf '%s\n' "$hy2_compat" > "$XIAO_OUTPUT_DIR/hysteria2-compat.txt"
+  printf '%s\n' "$hy2_alias" > "$XIAO_OUTPUT_DIR/hysteria2-hy2-alias.txt"
+  {
+    printf '# 安全推荐版\n%s\n' "$hy2_secure"
+    printf '# 最大兼容版\n%s\n' "$hy2_compat"
+    printf '# hy2:// 备用别名，不进入订阅\n%s\n' "$hy2_alias"
+  } > "$XIAO_OUTPUT_DIR/hysteria2.txt"
+  {
+    printf '# Reality\n%s\n' "$reality_link"
+    printf '# Hysteria2 安全推荐版\n%s\n' "$hy2_secure"
+  } > "$XIAO_OUTPUT_DIR/share-links.txt"
+
+  xiao_write_subscription_pair \
+    "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt" "$XIAO_OUTPUT_DIR/subscription-recommended-base64.txt" \
+    "$reality_link" "$hy2_secure"
+  xiao_write_subscription_pair \
+    "$XIAO_OUTPUT_DIR/subscription-compat-raw.txt" "$XIAO_OUTPUT_DIR/subscription-compat-base64.txt" \
+    "$reality_link" "$hy2_compat"
+  cp "$XIAO_OUTPUT_DIR/subscription-compat-raw.txt" "$XIAO_OUTPUT_DIR/subscription-raw.txt"
+  cp "$XIAO_OUTPUT_DIR/subscription-compat-base64.txt" "$XIAO_OUTPUT_DIR/subscription-base64.txt"
+
+  xiao_write_mihomo
+  xiao_write_sing_box
+
+  cat > "$XIAO_OUTPUT_DIR/install-summary.txt" <<EOF
+Xiao Node Installer 安装摘要
+
+Reality: $(xiao_state_get '.reality.port')/TCP
+Reality target: $(xiao_state_get '.reality.target')
+Reality SNI: $(xiao_state_get '.reality.sni')
+Hysteria2: $(xiao_state_get '.hysteria2.port')/UDP
+Hysteria2 TLS SNI: $(xiao_state_get '.hysteria2.sni')
+Hysteria2 QUIC: 官方默认值（服务端配置不写 quic 区块）
+
+固定服务端版本：
+- Xray: $XRAY_VERSION
+- Hysteria2: $HYSTERIA_VERSION
+
+本仓库配置验证基线：
+- Mihomo: $XIAO_TESTED_MIHOMO_VERSION
+- sing-box legacy: $XIAO_TESTED_SING_BOX_LEGACY_VERSION
+- sing-box modern: $XIAO_TESTED_SING_BOX_MODERN_VERSION
+
+输出目录：$XIAO_OUTPUT_DIR
+旧 subscription-raw/base64 文件映射到最大兼容版。
+旧 sing-box-complete/outbounds.json 文件映射到 modern 版。
+
+请检查 VPS 服务商是否提供云防火墙、安全组或前置 ACL，并确认已放行上述 TCP 和 UDP 端口。
+EOF
+
+  xiao_validate_outputs
+
+  if command -v qrencode >/dev/null 2>&1; then
+    if ! qrencode -o "$XIAO_OUTPUT_DIR/reality-qr.png" "$reality_link"; then
+      rm -f "$XIAO_OUTPUT_DIR/reality-qr.png"
+      xiao_warn "Reality PNG 二维码生成失败，可直接使用节点链接。"
+    fi
+    if ! qrencode -o "$XIAO_OUTPUT_DIR/hysteria2-secure-qr.png" "$hy2_secure"; then
+      rm -f "$XIAO_OUTPUT_DIR/hysteria2-secure-qr.png"
+      xiao_warn "Hysteria2 推荐版 PNG 二维码生成失败，可直接使用节点链接。"
+    fi
+    if ! qrencode -o "$XIAO_OUTPUT_DIR/hysteria2-compat-qr.png" "$hy2_compat"; then
+      rm -f "$XIAO_OUTPUT_DIR/hysteria2-compat-qr.png"
+      xiao_warn "Hysteria2 兼容版 PNG 二维码生成失败，可直接使用节点链接。"
+    fi
+    if [[ -s "$XIAO_OUTPUT_DIR/hysteria2-secure-qr.png" ]]; then
+      cp "$XIAO_OUTPUT_DIR/hysteria2-secure-qr.png" "$XIAO_OUTPUT_DIR/hysteria2-qr.png"
+    fi
+  fi
+  xiao_apply_output_permissions
+  umask "$previous_umask"
+}
+
+# --- upstream: lib/client_output.sh ---
+xiao_output_supported_clients() {
+  printf '%s\n' 'shadowrocket, v2rayn, v2rayng, mihomo, sing-box, all, skip'
+}
+
+xiao_output_normalize_client() {
+  local input="${1:-}"
+  local normalized
+
+  [[ -n "$input" && "$input" != *[!A-Za-z0-9_-]* ]] || {
+    xiao_error "不支持的客户端输入。支持值：$(xiao_output_supported_clients)"
+    return 1
+  }
+  normalized="$(printf '%s' "$input" | tr '[:upper:]' '[:lower:]')"
+  case "$normalized" in
+    shadowrocket|shadowrocket-ios|sr) printf 'shadowrocket\n' ;;
+    v2rayn) printf 'v2rayn\n' ;;
+    v2rayng) printf 'v2rayng\n' ;;
+    mihomo|clash-meta|clashmeta) printf 'mihomo\n' ;;
+    sing-box|singbox) printf 'sing-box\n' ;;
+    all) printf 'all\n' ;;
+    skip) printf 'skip\n' ;;
+    *)
+      xiao_error "不支持的客户端：$input"
+      xiao_error "支持值：$(xiao_output_supported_clients)"
+      return 1
+      ;;
+  esac
+}
+
+xiao_output_client_from_choice() {
+  case "${1:-}" in
+    1) printf 'shadowrocket\n' ;;
+    2) printf 'v2rayn\n' ;;
+    3) printf 'v2rayng\n' ;;
+    4) printf 'mihomo\n' ;;
+    5) printf 'sing-box\n' ;;
+    6) printf 'all\n' ;;
+    7) printf 'skip\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+xiao_output_is_interactive() {
+  [[ -t 0 && -t 1 ]]
+}
+
+xiao_output_stdout_is_tty() {
+  [[ -t 1 ]]
+}
+
+xiao_output_select_client() {
+  local choice client
+
+  for _ in 1 2 3; do
+    cat >&2 <<'EOF'
+
+请选择你正在使用的客户端：
+
+1. Shadowrocket
+2. v2rayN
+3. v2rayNG
+4. Mihomo / Clash Meta
+5. sing-box
+6. 显示全部格式
+7. 暂不显示
+
+EOF
+    printf '请输入编号 [1-7]：' >&2
+    if ! IFS= read -r choice; then
+      printf '\n' >&2
+      xiao_warn "未读取到客户端选择，已自动跳过展示。"
+      printf 'skip\n'
+      return 0
+    fi
+    if client="$(xiao_output_client_from_choice "$choice")"; then
+      printf '%s\n' "$client"
+      return 0
+    fi
+    xiao_warn "无效选择，请输入 1 到 7。"
+  done
+
+  xiao_warn "连续三次选择无效，已自动跳过展示。"
+  printf 'skip\n'
+}
+
+xiao_output_require_file() {
+  local path="$1"
+
+  xiao_require_permission_scope
+  case "$path" in
+    "$XIAO_OUTPUT_DIR"/*) ;;
+    *)
+      xiao_error "输出文件路径超出项目目录。"
+      return 1
+      ;;
+  esac
+  xiao_require_managed_path "$path"
+  [[ -f "$path" && ! -L "$path" ]]
+}
+
+xiao_output_read_uri() {
+  local path="$1" scheme_pattern="$2" label="$3" uri
+
+  if ! xiao_output_require_file "$path"; then
+    xiao_warn "$label 文件缺失或不可安全读取。"
+    return 1
+  fi
+  uri="$(tr -d '\r' < "$path" | awk -v pattern="$scheme_pattern" '$0 ~ pattern {print; exit}')"
+  if [[ -z "$uri" ]]; then
+    xiao_warn "$label 文件中没有有效节点 URI。"
+    return 1
+  fi
+  printf '%s\n' "$uri"
+}
+
+xiao_output_read_reality_uri() {
+  xiao_output_read_uri "$XIAO_OUTPUT_DIR/reality.txt" '^vless://' "Reality"
+}
+
+xiao_output_read_hysteria_secure_uri() {
+  xiao_output_read_uri "$XIAO_OUTPUT_DIR/hysteria2-secure.txt" '^(hysteria2|hy2)://' "Hysteria2 推荐版"
+}
+
+xiao_output_read_hysteria_compat_uri() {
+  xiao_output_read_uri "$XIAO_OUTPUT_DIR/hysteria2-compat.txt" '^(hysteria2|hy2)://' "Hysteria2 兼容版"
+}
+
+xiao_output_terminal_width() {
+  if command -v tput >/dev/null 2>&1; then
+    tput cols 2>/dev/null || printf '80\n'
+  else
+    printf '80\n'
+  fi
+}
+
+xiao_output_terminal_qr() {
+  local link="$1" title="$2" width
+
+  if [[ -z "$link" ]]; then
+    xiao_warn "$title 内容为空，已跳过终端二维码。"
+    return 0
+  fi
+  xiao_output_stdout_is_tty || return 0
+  if ! command -v qrencode >/dev/null 2>&1; then
+    xiao_warn "未找到 qrencode，已跳过终端二维码；可使用节点链接或 PNG 文件。"
+    return 0
+  fi
+  width="$(xiao_output_terminal_width)"
+  if [[ "$width" =~ ^[0-9]+$ && "$width" -lt 50 ]]; then
+    xiao_warn "终端宽度不足，已跳过 $title；请使用 PNG 文件。"
+    return 0
+  fi
+  printf '\n%s\n' "$title"
+  if ! qrencode -t ANSIUTF8 "$link"; then
+    xiao_warn "$title 生成失败；可使用节点链接或 PNG 文件。"
+  fi
+}
+
+xiao_output_secret_warning() {
+  local context="${1:-show}"
+
+  if [[ "$context" == "install" ]]; then
+    printf '\n警告：以下节点链接包含访问凭据，请勿公开分享、录屏或提交到 GitHub。\n'
+  else
+    printf '\n警告：以下节点链接和二维码包含访问凭据，请勿公开分享、录屏或提交到 GitHub。\n'
+  fi
+}
+
+xiao_output_show_uri() {
+  local title="$1" uri="$2" show_terminal_qr="${3:-true}"
+  [[ -n "$uri" ]] || return 0
+  printf '\n%s\n%s\n' "$title" "$uri"
+  if [[ "$show_terminal_qr" == "true" ]]; then
+    xiao_output_terminal_qr "$uri" "$title 终端二维码"
+  fi
+}
+
+xiao_output_show_path() {
+  local label="$1" path="$2"
+  if xiao_output_require_file "$path"; then
+    printf '%s：\n%s\n' "$label" "$path"
+  else
+    xiao_warn "$label 文件缺失或不可安全读取：$path"
+  fi
+}
+
+xiao_output_require_core_uri() {
+  local reality secure compat
+  reality="$(xiao_output_read_reality_uri 2>/dev/null)" || reality=""
+  secure="$(xiao_output_read_hysteria_secure_uri 2>/dev/null)" || secure=""
+  compat="$(xiao_output_read_hysteria_compat_uri 2>/dev/null)" || compat=""
+  if [[ -z "$reality" && -z "$secure" && -z "$compat" ]]; then
+    xiao_error "Reality 和 Hysteria2 节点输出均缺失，无法展示客户端信息。"
+    return 1
+  fi
+}
+
+xiao_output_show_shadowrocket() {
+  local context="${1:-show}" reality secure show_terminal_qr="true"
+  reality="$(xiao_output_read_reality_uri)" || reality=""
+  secure="$(xiao_output_read_hysteria_secure_uri)" || secure=""
+  [[ -n "$reality" || -n "$secure" ]] || return 1
+
+  if [[ "$context" == "install" ]]; then
+    show_terminal_qr="false"
+  fi
+  printf '\nShadowrocket 导入信息\n'
+  xiao_output_secret_warning "$context"
+  xiao_output_show_uri "Reality" "$reality" "$show_terminal_qr"
+  xiao_output_show_uri "Hysteria2 安全推荐版" "$secure" "$show_terminal_qr"
+  if [[ "$context" == "install" ]]; then
+    return 0
+  fi
+  printf '\nPNG 二维码：\n'
+  xiao_output_show_path "Reality" "$XIAO_OUTPUT_DIR/reality-qr.png"
+  xiao_output_show_path "Hysteria2 安全推荐版" "$XIAO_OUTPUT_DIR/hysteria2-secure-qr.png"
+}
+
+xiao_output_show_v2rayn() {
+  local reality secure
+  reality="$(xiao_output_read_reality_uri)" || reality=""
+  secure="$(xiao_output_read_hysteria_secure_uri)" || secure=""
+  [[ -n "$reality" || -n "$secure" ]] || return 1
+
+  printf '\nv2rayN 导入信息\n'
+  printf 'Hysteria2 支持取决于当前 v2rayN 版本和所用内核，以下格式建议尝试。\n'
+  xiao_output_secret_warning
+  xiao_output_show_uri "Reality" "$reality"
+  xiao_output_show_uri "Hysteria2 安全推荐版" "$secure"
+  printf '\n订阅文件：\n'
+  xiao_output_show_path "推荐 Base64 订阅" "$XIAO_OUTPUT_DIR/subscription-recommended-base64.txt"
+  xiao_output_show_path "推荐原始订阅" "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt"
+}
+
+xiao_output_show_v2rayng() {
+  local reality compat
+  reality="$(xiao_output_read_reality_uri)" || reality=""
+  compat="$(xiao_output_read_hysteria_compat_uri)" || compat=""
+  [[ -n "$reality" || -n "$compat" ]] || return 1
+
+  printf '\nv2rayNG 导入信息\n'
+  printf 'Hysteria2 支持取决于当前 v2rayNG 版本和所用内核，不保证所有版本均原生支持。\n'
+  xiao_output_secret_warning
+  xiao_output_show_uri "Reality" "$reality"
+  xiao_output_show_uri "Hysteria2 兼容版" "$compat"
+  printf '\n订阅文件：\n'
+  xiao_output_show_path "兼容 Base64 订阅" "$XIAO_OUTPUT_DIR/subscription-compat-base64.txt"
+  xiao_output_show_path "兼容原始订阅" "$XIAO_OUTPUT_DIR/subscription-compat-raw.txt"
+}
+
+xiao_output_show_mihomo() {
+  printf '\nMihomo / Clash Meta 配置\n\n'
+  xiao_output_show_path "完整配置" "$XIAO_OUTPUT_DIR/mihomo-complete.yaml"
+  xiao_output_show_path "Proxy Provider" "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
+  printf '\n请使用 Mihomo / Clash Meta 内核，不要使用已停止维护的旧 Clash Core。\n'
+}
+
+xiao_output_show_singbox() {
+  printf '\nsing-box 配置\n\n'
+  xiao_output_show_path "现代版本完整配置" "$XIAO_OUTPUT_DIR/sing-box-complete-modern.json"
+  xiao_output_show_path "旧版兼容完整配置" "$XIAO_OUTPUT_DIR/sing-box-complete-legacy.json"
+  xiao_output_show_path "现代版本 outbounds" "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json"
+  xiao_output_show_path "旧版兼容 outbounds" "$XIAO_OUTPUT_DIR/sing-box-outbounds-legacy.json"
+  printf '\n不同 sing-box 版本的配置 schema 可能不同，请按实际内核版本选择 modern 或 legacy。\n'
+}
+
+xiao_output_show_all() {
+  local reality secure compat
+  reality="$(xiao_output_read_reality_uri)" || reality=""
+  secure="$(xiao_output_read_hysteria_secure_uri)" || secure=""
+  compat="$(xiao_output_read_hysteria_compat_uri)" || compat=""
+  [[ -n "$reality" || -n "$secure" || -n "$compat" ]] || return 1
+
+  printf '\n全部客户端输出\n'
+  xiao_output_secret_warning
+  xiao_output_show_uri "Reality" "$reality"
+  xiao_output_show_uri "Hysteria2 安全推荐版" "$secure"
+  xiao_output_show_uri "Hysteria2 兼容版" "$compat"
+
+  printf '\nPNG 二维码：\n'
+  xiao_output_show_path "Reality" "$XIAO_OUTPUT_DIR/reality-qr.png"
+  xiao_output_show_path "Hysteria2 安全推荐版" "$XIAO_OUTPUT_DIR/hysteria2-secure-qr.png"
+  xiao_output_show_path "Hysteria2 兼容版" "$XIAO_OUTPUT_DIR/hysteria2-compat-qr.png"
+
+  printf '\n订阅文件：\n'
+  xiao_output_show_path "推荐 Base64 订阅" "$XIAO_OUTPUT_DIR/subscription-recommended-base64.txt"
+  xiao_output_show_path "推荐原始订阅" "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt"
+  xiao_output_show_path "兼容 Base64 订阅" "$XIAO_OUTPUT_DIR/subscription-compat-base64.txt"
+  xiao_output_show_path "兼容原始订阅" "$XIAO_OUTPUT_DIR/subscription-compat-raw.txt"
+  xiao_output_show_path "旧 Base64 兼容别名" "$XIAO_OUTPUT_DIR/subscription-base64.txt"
+  xiao_output_show_path "旧原始兼容别名" "$XIAO_OUTPUT_DIR/subscription-raw.txt"
+
+  printf '\nMihomo / Clash Meta：\n'
+  xiao_output_show_path "完整配置" "$XIAO_OUTPUT_DIR/mihomo-complete.yaml"
+  xiao_output_show_path "Proxy Provider" "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
+
+  printf '\nsing-box：\n'
+  xiao_output_show_singbox
+  printf '\n输出目录：\n%s\n' "$XIAO_OUTPUT_DIR"
+}
+
+xiao_output_show_skip() {
+  local context="${1:-show}"
+
+  cat <<EOF
+
+节点和配置已保存到：
+$XIAO_OUTPUT_DIR
+
+EOF
+
+  if [[ "$context" == "show" ]]; then
+    cat <<'EOF'
+稍后查看：
+sudo xiao show
+EOF
+  fi
+}
+
+xiao_output_show_for_client() {
+  local client context="${2:-show}"
+
+  case "$context" in
+    install|show) ;;
+    *)
+      xiao_error "不支持的客户端输出上下文：$context"
+      return 1
+      ;;
+  esac
+  client="$(xiao_output_normalize_client "$1")" || return 1
+  if [[ "$client" != "skip" ]]; then
+    xiao_output_require_core_uri || return 1
+  fi
+  case "$client" in
+    shadowrocket) xiao_output_show_shadowrocket "$context" ;;
+    v2rayn) xiao_output_show_v2rayn ;;
+    v2rayng) xiao_output_show_v2rayng ;;
+    mihomo) xiao_output_show_mihomo ;;
+    sing-box) xiao_output_show_singbox ;;
+    all) xiao_output_show_all ;;
+    skip) xiao_output_show_skip "$context" ;;
+  esac
+}
+
+# --- upstream: lib/main.sh ---
+xiao_usage() {
+  cat <<'EOF'
+Xiao Node Installer
+
+Usage:
+  sudo bash install.sh install [--client CLIENT] [--force-replace] [--server-host IP_OR_DOMAIN] [--reality-target HOST:PORT] [--reality-sni HOST] [--manage-firewall|--no-firewall]
+  sudo xiao status
+  sudo xiao show [--client CLIENT]
+  sudo xiao repair
+  sudo xiao uninstall
+
+Notes:
+  默认部署 Reality 443/TCP 和 Hysteria2 443/UDP。TCP 与 UDP 分别检测，允许同时使用数字端口 443。
+  install 非交互且未指定 --client 时自动显示 Shadowrocket 节点链接；show 非交互时默认使用 all。
+  支持客户端：shadowrocket, v2rayn, v2rayng, mihomo, sing-box, all, skip。
+EOF
+}
+
+xiao_parse_install_args() {
+  XIAO_FORCE_REPLACE="false"
+  XIAO_FIREWALL_MODE="auto"
+  XIAO_SERVER_HOST=""
+  XIAO_REALITY_TARGET=""
+  XIAO_REALITY_SNI=""
+  XIAO_CLIENT=""
+  XIAO_CLIENT_SET="false"
+  while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+      --force-replace) XIAO_FORCE_REPLACE="true" ;;
+      --manage-firewall) XIAO_FIREWALL_MODE="auto" ;;
+      --no-firewall) XIAO_FIREWALL_MODE="none" ;;
+      --server-host)
+        shift
+        XIAO_SERVER_HOST="${1:-}"
+        [[ -n "$XIAO_SERVER_HOST" ]] || xiao_die "--server-host 需要 IPv4、IPv6 或域名参数。"
+        ;;
+      --reality-target)
+        shift
+        XIAO_REALITY_TARGET="${1:-}"
+        [[ -n "$XIAO_REALITY_TARGET" ]] || xiao_die "--reality-target 需要 HOST:PORT 参数。"
+        ;;
+      --reality-sni)
+        shift
+        XIAO_REALITY_SNI="${1:-}"
+        [[ -n "$XIAO_REALITY_SNI" ]] || xiao_die "--reality-sni 需要域名参数。"
+        ;;
+      --client)
+        [[ "$XIAO_CLIENT_SET" == "false" ]] || xiao_die "--client 不得重复指定。"
+        shift
+        [[ -n "${1:-}" ]] || xiao_die "--client 需要客户端名称参数。"
+        XIAO_CLIENT="$(xiao_output_normalize_client "$1")" || return $?
+        XIAO_CLIENT_SET="true"
+        ;;
+      --client=*)
+        [[ "$XIAO_CLIENT_SET" == "false" ]] || xiao_die "--client 不得重复指定。"
+        [[ -n "${1#*=}" ]] || xiao_die "--client 需要客户端名称参数。"
+        XIAO_CLIENT="$(xiao_output_normalize_client "${1#*=}")" || return $?
+        XIAO_CLIENT_SET="true"
+        ;;
+      -h|--help) xiao_usage; exit 0 ;;
+      *) xiao_die "未知参数：$1" ;;
+    esac
+    shift || true
+  done
+}
+
+xiao_parse_show_args() {
+  XIAO_SHOW_CLIENT=""
+  XIAO_SHOW_CLIENT_SET="false"
+  XIAO_SHOW_HELP="false"
+  while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+      --client)
+        [[ "$XIAO_SHOW_CLIENT_SET" == "false" ]] || xiao_die "--client 不得重复指定。"
+        shift
+        [[ -n "${1:-}" ]] || xiao_die "--client 需要客户端名称参数。"
+        XIAO_SHOW_CLIENT="$(xiao_output_normalize_client "$1")" || return $?
+        XIAO_SHOW_CLIENT_SET="true"
+        ;;
+      --client=*)
+        [[ "$XIAO_SHOW_CLIENT_SET" == "false" ]] || xiao_die "--client 不得重复指定。"
+        [[ -n "${1#*=}" ]] || xiao_die "--client 需要客户端名称参数。"
+        XIAO_SHOW_CLIENT="$(xiao_output_normalize_client "${1#*=}")" || return $?
+        XIAO_SHOW_CLIENT_SET="true"
+        ;;
+      -h|--help)
+        xiao_usage
+        XIAO_SHOW_HELP="true"
+        return 0
+        ;;
+      *) xiao_die "show 未知参数：$1" ;;
+    esac
+    shift || true
+  done
+}
+
+xiao_require_standard_project_paths() {
+  [[ "$XIAO_ROOT" == "/opt/xiao" ]] ||
+    xiao_die "拒绝操作非标准项目目录：$XIAO_ROOT"
+  [[ "$XIAO_COMMAND" == "/usr/local/bin/xiao" ]] ||
+    xiao_die "拒绝操作非标准命令路径：$XIAO_COMMAND"
+}
+
+xiao_install() {
+  local had_existing_state="false" install_status
+
+  xiao_parse_install_args "$@" || return $?
+  xiao_require_root
+  xiao_require_standard_project_paths
+  [[ ! -e "$XIAO_ROOT" || -s "$XIAO_STATE_FILE" ]] ||
+    xiao_die "检测到已有 $XIAO_ROOT 但缺少 state.json；无法确认目录归属，--force-replace 也不会接管。请先人工核对并迁走该目录。"
+  xiao_require_supported_os
+  xiao_abort_on_conflicts_without_force "$XIAO_FORCE_REPLACE"
+  xiao_install_dependencies
+
+  [[ ! -s "$XIAO_STATE_FILE" ]] || had_existing_state="true"
+  set +e
+  (
+    set -euo pipefail
+    xiao_state_init
+    if [[ -n "$XIAO_SERVER_HOST" ]]; then
+      XIAO_SERVER_HOST="$(xiao_normalize_server_host "$XIAO_SERVER_HOST")"
+      xiao_state_set_string '.server_host' "$XIAO_SERVER_HOST"
+    fi
+    xiao_server_host >/dev/null
+    xiao_guard_existing_environment "$XIAO_FORCE_REPLACE"
+    xiao_ensure_service_user "$XIAO_XRAY_USER"
+    xiao_ensure_service_user "$XIAO_HYSTERIA_USER"
+    xiao_install_xray_binary
+    xiao_install_hysteria_binary
+    xiao_configure_xray "$XIAO_REALITY_TARGET" "$XIAO_REALITY_SNI"
+    xiao_configure_hysteria2
+    xiao_apply_runtime_permissions
+    xiao_write_systemd_units
+    xiao_apply_runtime_permissions
+    xiao_firewall_apply_port "$(xiao_state_get '.reality.port')" tcp "Xiao Reality" "$XIAO_FIREWALL_MODE"
+    xiao_firewall_apply_port "$(xiao_state_get '.hysteria2.port')" udp "Xiao Hysteria2" "$XIAO_FIREWALL_MODE"
+    xiao_service_enable_start "$XIAO_XRAY_SERVICE" ||
+      xiao_die "Reality 服务启动失败。日志：$XIAO_LOG_DIR/$XIAO_XRAY_SERVICE.log"
+    xiao_service_enable_start "$XIAO_HYSTERIA_SERVICE" ||
+      xiao_die "Hysteria2 服务启动失败。日志：$XIAO_LOG_DIR/$XIAO_HYSTERIA_SERVICE.log"
+    xiao_install_command
+    xiao_generate_outputs
+    xiao_validate_install || xiao_die "安装验证失败，未显示成功。"
+  )
+  install_status=$?
+  set -e
+
+  if (( install_status != 0 )); then
+    if [[ "$had_existing_state" == "false" ]]; then
+      xiao_cleanup_failed_install
+    else
+      xiao_warn "检测到安装前已有 Xiao 状态，失败后未自动删除现有数据。请检查日志并运行 sudo xiao repair。"
+    fi
+    xiao_die "安装失败，未显示成功。"
+  fi
+
+  xiao_success_summary
+}
+
+xiao_success_summary() {
+  local selected_client
+  cat <<EOF
+
+Xiao Node Installer 安装完成
+
+Reality
+状态：active
+端口：$(xiao_state_get '.reality.port')/TCP
+
+Hysteria2
+状态：active
+端口：$(xiao_state_get '.hysteria2.port')/UDP
+EOF
+
+  if [[ -n "${XIAO_CLIENT:-}" ]]; then
+    selected_client="$XIAO_CLIENT"
+  elif xiao_output_is_interactive; then
+    selected_client="$(xiao_output_select_client)"
+  else
+    selected_client="shadowrocket"
+  fi
+  if ! xiao_output_show_for_client "$selected_client" install; then
+    xiao_warn "客户端输出展示失败，但协议安装和服务状态不受影响。稍后可运行 sudo xiao show。"
+  fi
+
+  cat <<EOF
+
+再次查看：
+sudo xiao show
+
+指定客户端：
+sudo xiao show --client shadowrocket
+
+输出目录：
+$XIAO_OUTPUT_DIR
+
+请检查 VPS 服务商是否提供云防火墙、安全组或前置 ACL，并确认已放行显示的 TCP 和 UDP 端口。
+EOF
+}
+
+xiao_status() {
+  xiao_require_root
+  xiao_require_existing_state
+  printf 'Xiao Node Installer 状态\n\n'
+  printf 'Reality service: '
+  systemctl is-active "$XIAO_XRAY_SERVICE" 2>/dev/null || true
+  printf 'Hysteria2 service: '
+  systemctl is-active "$XIAO_HYSTERIA_SERVICE" 2>/dev/null || true
+  printf '\n端口：Reality %s/TCP, Hysteria2 %s/UDP\n' "$(xiao_state_get '.reality.port')" "$(xiao_state_get '.hysteria2.port')"
+  printf '输出目录：%s\n' "$XIAO_OUTPUT_DIR"
+}
+
+xiao_show() {
+  local selected_client
+  xiao_parse_show_args "$@" || return $?
+  [[ "$XIAO_SHOW_HELP" == "false" ]] || return 0
+  [[ -d "$XIAO_OUTPUT_DIR" ]] || xiao_die "尚未生成节点输出，请先运行 install 或 repair。"
+  if [[ -n "$XIAO_SHOW_CLIENT" ]]; then
+    selected_client="$XIAO_SHOW_CLIENT"
+  elif xiao_output_is_interactive; then
+    selected_client="$(xiao_output_select_client)"
+  else
+    selected_client="all"
+  fi
+  xiao_output_show_for_client "$selected_client" show
+}
+
+xiao_repair() {
+  local firewall_mode
+
+  xiao_require_root
+  xiao_require_repairable_state
+  xiao_ensure_service_user "$XIAO_XRAY_USER"
+  xiao_ensure_service_user "$XIAO_HYSTERIA_USER"
+  xiao_install_xray_binary
+  xiao_install_hysteria_binary
+  xiao_configure_xray "" ""
+  xiao_configure_hysteria2
+  xiao_apply_runtime_permissions
+  xiao_write_systemd_units
+  xiao_apply_runtime_permissions
+  firewall_mode="$(xiao_state_get '.firewall.mode')"
+  case "$firewall_mode" in
+    auto|none) ;;
+    *)
+      xiao_warn "state.json 未记录有效防火墙模式；修复过程不会修改防火墙。"
+      firewall_mode="none"
+      ;;
+  esac
+  xiao_firewall_apply_port "$(xiao_state_get '.reality.port')" tcp "Xiao Reality" "$firewall_mode"
+  xiao_firewall_apply_port "$(xiao_state_get '.hysteria2.port')" udp "Xiao Hysteria2" "$firewall_mode"
+  xiao_service_enable_start "$XIAO_XRAY_SERVICE" || xiao_die "Reality 修复启动失败。"
+  xiao_service_enable_start "$XIAO_HYSTERIA_SERVICE" || xiao_die "Hysteria2 修复启动失败。"
+  xiao_generate_outputs
+  xiao_validate_install
+  xiao_install_command
+  xiao_info "修复完成。"
+}
+
+xiao_validate_uninstall_scope() {
+  xiao_require_existing_state
+}
+
+xiao_uninstall() {
+  xiao_require_root
+  xiao_validate_uninstall_scope
+  xiao_firewall_remove_recorded
+  systemctl disable --now "$XIAO_XRAY_SERVICE" >/dev/null 2>&1 || true
+  systemctl disable --now "$XIAO_HYSTERIA_SERVICE" >/dev/null 2>&1 || true
+  rm -f "/etc/systemd/system/$XIAO_XRAY_SERVICE" "/etc/systemd/system/$XIAO_HYSTERIA_SERVICE"
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  xiao_remove_recorded_service_users
+  rm -rf "$XIAO_ROOT"
+  rm -f "$XIAO_COMMAND"
+  xiao_info "已卸载 Xiao Node Installer。未修改 3X-UI、用户原有 Xray/Hysteria2、Web 服务、SSH、Fail2ban、sysctl 或其他防火墙规则。"
+}
+
+xiao_main() {
+  local command="${1:-install}"
+  shift || true
+  case "$command" in
+    install) xiao_install "$@" ;;
+    status) xiao_status ;;
+    show) xiao_show "$@" ;;
+    repair) xiao_repair ;;
+    uninstall) xiao_uninstall ;;
+    -h|--help|help) xiao_usage ;;
+    *) xiao_die "未知命令：$command" ;;
+  esac
+}
+
+# --- standalone entry point ---
+if [[ "${BASH_SOURCE[0]:-}" == "$0" || -z "${BASH_SOURCE[0]:-}" ]]; then
+  xiao_main "$@"
+fi
