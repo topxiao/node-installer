@@ -79,15 +79,19 @@ for forbidden in \
 done
 
 grep -Fq 'XRAY_VERSION="${XRAY_VERSION:-v26.3.27}"' "$SCRIPT"
-grep -Fq 'HYSTERIA_VERSION="${HYSTERIA_VERSION:-app/v2.6.5}"' "$SCRIPT"
+grep -Fq 'HYSTERIA_VERSION="${HYSTERIA_VERSION:-app/v2.10.0}"' "$SCRIPT"
+grep -Fq 'SING_BOX_ECH_VERSION="${SING_BOX_ECH_VERSION:-1.13.12}"' "$SCRIPT"
 grep -Fq 'xiao_verify_sha256' "$SCRIPT"
 grep -Fq 'binary_sha256' "$SCRIPT"
 grep -Fq 'XIAO_NAME="Xiao Node Installer"' "$SCRIPT"
-grep -Fq 'XIAO_VERSION="${XIAO_VERSION:-0.1.0}"' "$SCRIPT"
+grep -Fq 'XIAO_VERSION="${XIAO_VERSION:-0.2.0}"' "$SCRIPT"
 grep -Fq 'XIAO_ROOT="${XIAO_ROOT:-/opt/xiao}"' "$SCRIPT"
 grep -Fq 'XIAO_COMMAND="/usr/local/bin/xiao"' "$SCRIPT"
 grep -Fq 'XIAO_XRAY_SERVICE="xiao-xray.service"' "$SCRIPT"
 grep -Fq 'XIAO_HYSTERIA_SERVICE="xiao-hysteria2.service"' "$SCRIPT"
+grep -Fq 'XIAO_HYSTERIA_FALLBACK_SERVICE="xiao-hysteria2-fallback.service"' "$SCRIPT"
+grep -Fq 'XIAO_HYSTERIA_HOP_SERVICE="xiao-hysteria2-hop.service"' "$SCRIPT"
+grep -Fq 'ExecStart=/usr/sbin/nft -f $XIAO_HYSTERIA_HOP_CONFIG' "$SCRIPT"
 grep -Fq 'XIAO_XRAY_USER="xiao-xray"' "$SCRIPT"
 grep -Fq 'XIAO_HYSTERIA_USER="xiao-hysteria"' "$SCRIPT"
 grep -Fq 'HYSTERIA_DEFAULT_SNI="xiao.local"' "$SCRIPT"
@@ -112,6 +116,7 @@ for repair_requirement in \
   'xiao_require_repairable_state' \
   'xiao_configure_xray "" ""' \
   'xiao_configure_hysteria2' \
+  'xiao_configure_hysteria2_fallback' \
   'xiao_firewall_apply_port' \
   'xiao_install_command'; do
   grep -Fq "$repair_requirement" <<<"$repair_body" ||

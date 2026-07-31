@@ -40,7 +40,7 @@ setup() {
     printf "%s\n" "$count"
   ' _ "$SCRIPT"
   [ "$status" -eq 0 ]
-  [ "$output" -eq 138 ]
+  [ "$output" -eq 163 ]
 }
 
 @test "managed runtime is self-contained and executable" {
@@ -69,7 +69,7 @@ setup() {
       wc -l
   ' _ "$SCRIPT" "$runtime"
   [ "$status" -eq 0 ]
-  [ "$output" -eq 138 ]
+  [ "$output" -eq 163 ]
 }
 
 @test "install command does not remove its managed install script" {
@@ -103,7 +103,8 @@ setup() {
 
 @test "fixed binary versions and checksum verification remain present" {
   grep -Fq 'XRAY_VERSION="${XRAY_VERSION:-v26.3.27}"' "$SCRIPT"
-  grep -Fq 'HYSTERIA_VERSION="${HYSTERIA_VERSION:-app/v2.6.5}"' "$SCRIPT"
+  grep -Fq 'HYSTERIA_VERSION="${HYSTERIA_VERSION:-app/v2.10.0}"' "$SCRIPT"
+  grep -Fq 'SING_BOX_ECH_VERSION="${SING_BOX_ECH_VERSION:-1.13.12}"' "$SCRIPT"
   grep -Fq 'xiao_verify_sha256' "$SCRIPT"
   grep -Fq 'SHA-256 校验失败' "$SCRIPT"
   ! grep -Fq 'releases/latest' "$SCRIPT"
@@ -134,6 +135,27 @@ setup() {
   grep -Fq 'xiao_validate_uninstall_scope' "$SCRIPT"
   grep -Fq 'xiao_require_existing_state' "$SCRIPT"
   grep -Fq 'xiao_firewall_remove_recorded' "$SCRIPT"
+}
+
+@test "port hopping uses a persistent short-lived capability unit" {
+  run bash -c '
+    source "$1"
+    xiao_render_hysteria_hop_unit
+  ' _ "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Type=oneshot"* ]]
+  [[ "$output" == *"RemainAfterExit=true"* ]]
+  [[ "$output" == *"CapabilityBoundingSet=CAP_NET_ADMIN"* ]]
+  [[ "$output" == *"ExecStart=/usr/sbin/nft -f"* ]]
+  [[ "$output" == *"ExecStop=-/usr/sbin/nft delete table inet"* ]]
+
+  run bash -c '
+    source "$1"
+    xiao_render_hysteria_unit
+    xiao_render_hysteria_fallback_unit
+  ' _ "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"CAP_NET_ADMIN"* ]]
 }
 
 @test "legacy upstream services remain in conflict detection only" {

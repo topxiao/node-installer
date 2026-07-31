@@ -13,6 +13,7 @@ setup() {
   XIAO_XRAY_CONFIG_DIR="$XIAO_CONFIG_DIR/xray"
   XIAO_HYSTERIA_CONFIG_DIR="$XIAO_CONFIG_DIR/hysteria2"
   XIAO_CERT_DIR="$XIAO_ROOT/certs"
+  XIAO_ACME_DIR="$XIAO_ROOT/acme"
   XIAO_OUTPUT_DIR="$XIAO_ROOT/output"
   XIAO_LOG_DIR="$XIAO_ROOT/logs"
   XIAO_XRAY_LOG_DIR="$XIAO_LOG_DIR/xray"
@@ -102,6 +103,26 @@ mock_install_prerequisites() {
   [[ "$output" == *"为避免意外轮换凭据"* ]]
 }
 
+@test "v0.1 state migrates atomically without rotating credentials" {
+  mkdir -p "$XIAO_ROOT"
+  jq -n --arg root "$XIAO_ROOT" '{
+    version:"0.1.0",
+    root:$root,
+    firewall:{mode:"none",created_rules:[]},
+    reality:{uuid:"keep-reality-uuid"},
+    hysteria2:{password:"keep-hysteria-password"}
+  }' > "$XIAO_STATE_FILE"
+
+  xiao_state_migrate
+
+  [ "$(jq -r '.version' "$XIAO_STATE_FILE")" = "$XIAO_VERSION" ]
+  [ "$(jq -r '.reality.uuid' "$XIAO_STATE_FILE")" = "keep-reality-uuid" ]
+  [ "$(jq -r '.hysteria2.password' "$XIAO_STATE_FILE")" = "keep-hysteria-password" ]
+  [ "$(jq -r '.hysteria2.cert_mode' "$XIAO_STATE_FILE")" = "self-signed" ]
+  [ "$(jq -r '.hysteria2.fallback.enabled' "$XIAO_STATE_FILE")" = "false" ]
+  [ "$(jq -r '.firewall.hop.owned' "$XIAO_STATE_FILE")" = "false" ]
+}
+
 @test "matching installed binary hashes are reused without downloading" {
   local xray_sha hysteria_sha
   mkdir -p "$XIAO_BIN_DIR"
@@ -157,7 +178,16 @@ mock_install_prerequisites() {
 @test "failed reinstall preserves an existing installation" {
   mock_install_prerequisites
   mkdir -p "$XIAO_ROOT"
-  printf '{}\n' > "$XIAO_STATE_FILE"
+  jq -n --arg root "$XIAO_ROOT" '{root:$root}' > "$XIAO_STATE_FILE"
+  # shellcheck disable=SC2317,SC2329
+  xiao_create_reconfigure_snapshot() {
+    printf '%s\n' "$BATS_TEST_TMPDIR/snapshot"
+  }
+  # shellcheck disable=SC2317,SC2329
+  xiao_restore_reconfigure_snapshot() {
+    [[ "$1" == "$BATS_TEST_TMPDIR/snapshot" ]]
+    printf 'restore\n' > "$BATS_TEST_TMPDIR/restore-called"
+  }
   # shellcheck disable=SC2317,SC2329
   xiao_state_init() { return 42; }
   # shellcheck disable=SC2317,SC2329
@@ -169,6 +199,7 @@ mock_install_prerequisites() {
 
   [ "$status" -ne 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/cleanup-called" ]
+  [ -s "$BATS_TEST_TMPDIR/restore-called" ]
   [ -s "$XIAO_STATE_FILE" ]
-  [[ "$output" == *"未自动删除现有数据"* ]]
+  [[ "$output" == *"已恢复安装前"* ]]
 }

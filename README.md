@@ -1,6 +1,6 @@
 # Xiao Node Installer — Single Script
 
-Xiao Node Installer `v0.1.0` 是一个可读、独立的 Bash 单文件安装器，
+Xiao Node Installer `v0.2.0` 是一个可读、独立的 Bash 单文件安装器，
 用于在 Ubuntu/Debian VPS 上部署 VLESS Reality 和 Hysteria2。完整核心
 逻辑已经合并进 `install.sh`，安装时不下载或执行其他项目的脚本源码。
 
@@ -9,6 +9,10 @@ Xiao Node Installer `v0.1.0` 是一个可读、独立的 Bash 单文件安装器
 
 Xray 与 Hysteria2 二进制仍按上游设计从各自官方固定 release 下载，
 并在安装前验证官方校验文件。
+
+`v0.2.0` 在保留原有默认行为的基础上增加了 Hysteria2 公共证书、内置
+ACME HTTP-01、ECH、HTTPS 伪装目标、Salamander 备用服务和 UDP 端口跳跃。
+这些能力均为可选项；不传新参数时仍使用原来的自签名证书模式。
 
 ## 支持环境
 
@@ -24,7 +28,7 @@ Xray 与 Hysteria2 二进制仍按上游设计从各自官方固定 release 下�
 ```bash
 curl -fL --proto '=https' --tlsv1.2 \
   -o install.sh \
-  https://raw.githubusercontent.com/topxiao/node-installer/v0.1.0/install.sh
+  https://raw.githubusercontent.com/topxiao/node-installer/main/install.sh
 chmod +x install.sh
 sudo bash install.sh install
 ```
@@ -33,15 +37,30 @@ sudo bash install.sh install
 
 ```bash
 curl -fsSL \
-  https://raw.githubusercontent.com/topxiao/node-installer/v0.1.0/install.sh |
+  https://raw.githubusercontent.com/topxiao/node-installer/main/install.sh |
   sudo bash -s -- install
 ```
 
-示例固定到 `v0.1.0` tag，不建议把 `main` 分支用于无人值守安装。
+当前开发版示例使用 `main`。正式发布后，应把 URL 中的 `main` 替换为已经
+创建并推送的版本 tag（例如 `v0.2.0`），再核对发布页提供的 SHA-256。
 
 ## 安装选项
 
 ```text
+--hysteria-domain DOMAIN
+--hysteria-port PORT
+--hysteria-cert-mode self-signed|acme-http|custom
+--hysteria-acme-email EMAIL
+--hysteria-cert FILE
+--hysteria-key FILE
+--hysteria-masquerade-url HTTPS_URL
+--hysteria-ech-public-name DOMAIN
+--hysteria-no-ech
+--hysteria-fallback salamander
+--no-hysteria-fallback
+--hysteria-fallback-port PORT
+--hysteria-hop-ports START-END
+--no-hysteria-hop
 --client CLIENT
 --force-replace
 --server-host IP_OR_DOMAIN
@@ -67,8 +86,40 @@ skip
 
 - VLESS Reality：优先 `443/TCP`
 - Hysteria2：优先 `443/UDP`
+- Hysteria2 证书：自签名，SNI 为 `xiao.local`
+- Hysteria2 主链路：标准 HTTP/3 外观，不启用混淆
+- ECH、Salamander 备用服务和端口跳跃：默认关闭
 
 TCP 和 UDP 独立检测，因此两种协议可以同时使用数字端口 `443`。
+
+使用自有域名和内置 ACME 的推荐主链路示例：
+
+```bash
+sudo bash install.sh install \
+  --server-host node.example.com \
+  --hysteria-domain node.example.com \
+  --hysteria-cert-mode acme-http \
+  --hysteria-acme-email admin@example.com \
+  --hysteria-masquerade-url https://www.cloudflare.com/
+```
+
+在此基础上启用 ECH，并增加不影响主链路延迟的 Salamander 备用服务：
+
+```bash
+sudo bash install.sh install \
+  --server-host node.example.com \
+  --hysteria-domain node.example.com \
+  --hysteria-cert-mode acme-http \
+  --hysteria-acme-email admin@example.com \
+  --hysteria-ech-public-name cloudflare-ech.com \
+  --hysteria-fallback salamander \
+  --hysteria-fallback-port 8443 \
+  --hysteria-hop-ports 20000-20100
+```
+
+第二个示例需要同时在云防火墙中放行 `8443/UDP` 和
+`20000-20100/UDP`。ECH 与端口跳跃的客户端支持情况不同，通用两节点订阅
+仍只包含 Reality 和 Hysteria2 主节点；专项链接单独保存在输出目录。
 
 ## 安装后管理
 
@@ -102,12 +153,19 @@ sudo xiao uninstall
 - 重装和修复时复核已安装二进制的固定版本与 SHA-256
 - Reality UUID、密钥和 Short ID 持久化
 - Hysteria2 密码、证书指纹与 SPKI pin 持久化
+- 公共证书、自签名证书和内置 ACME HTTP-01 三种 Hysteria2 TLS 模式
+- 可配置 HTTPS 反向代理伪装目标
+- 可选 ECH；固定并校验 sing-box `v1.13.12` 后仅用于生成密钥，不形成运行时依赖
+- 可选的独立 Salamander 备用服务，以及由最小权限 oneshot 单元在开机时
+  恢复的安装器自有 nftables 端口跳跃表
+- Hysteria2 固定为 `v2.10.0`
 - 独立无登录 systemd 服务账户
 - systemd 最小能力与文件权限隔离
 - 端口冲突检测与候选端口回退
 - UFW/firewalld 精确规则管理
 - 自定义 nftables/iptables 只提示、不修改
 - 强制替换前备份与失败回滚；首次安装失败时清理本次创建的资源
+- 已安装项目重新配置前创建快照，失败时恢复原状态、配置、证书、输出和 unit
 - `status` 只读校验已有状态，不会创建空的 `state.json`
 - `repair` 要求完整状态，不主动轮换已有凭据，并恢复配置、管理命令和已记录的防火墙模式
 - 卸载只处理 `state.json` 记录的项目资源

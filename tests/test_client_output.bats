@@ -154,6 +154,34 @@ file_mode_client() {
   [[ "$output" == *"--client 不得重复指定"* ]]
 }
 
+@test "install parser accepts Hysteria2 certificate ECH fallback and hopping options" {
+  xiao_parse_install_args \
+    --hysteria-domain node.example.com \
+    --hysteria-cert-mode acme-http \
+    --hysteria-acme-email admin@example.com \
+    --hysteria-masquerade-url https://example.com/ \
+    --hysteria-ech-public-name cloudflare-ech.com \
+    --hysteria-fallback salamander \
+    --hysteria-fallback-port 8443 \
+    --hysteria-hop-ports 20000-20100
+
+  [ "$XIAO_HYSTERIA_DOMAIN" = "node.example.com" ]
+  [ "$XIAO_HYSTERIA_CERT_MODE" = "acme-http" ]
+  [ "$XIAO_HYSTERIA_ECH_MODE" = "enable" ]
+  [ "$XIAO_HYSTERIA_FALLBACK_MODE" = "enable" ]
+  [ "$XIAO_HYSTERIA_FALLBACK_PORT" = "8443" ]
+  [ "$XIAO_HYSTERIA_HOP_PORTS" = "20000-20100" ]
+}
+
+@test "install parser rejects conflicting Hysteria2 feature flags" {
+  run xiao_parse_install_args --hysteria-ech-public-name cloudflare-ech.com --hysteria-no-ech
+  [ "$status" -ne 0 ]
+  run xiao_parse_install_args --hysteria-fallback salamander --no-hysteria-fallback
+  [ "$status" -ne 0 ]
+  run xiao_parse_install_args --hysteria-hop-ports 20000-20100 --no-hysteria-hop
+  [ "$status" -ne 0 ]
+}
+
 @test "interactive menu maps choices one through seven" {
   local choice result
   local expected=(shadowrocket v2rayn v2rayng mihomo sing-box all skip)
@@ -527,6 +555,53 @@ file_mode_client() {
   [ ! -e "$XIAO_OUTPUT_DIR/hysteria2-q.png" ]
 }
 
+@test "public certificate mode omits insecure and pin parameters" {
+  seed_client_state
+  xiao_state_set_string '.hysteria2.cert_mode' "custom"
+  xiao_state_set_string '.hysteria2.sni' "node.example.com"
+  xiao_generate_outputs
+
+  ! grep -Eq '[?&](insecure|pinSHA256)=' "$XIAO_OUTPUT_DIR/hysteria2-secure.txt"
+  jq -e '.[1].tls.insecure == false and (.[1].tls | has("certificate_public_key_sha256") | not)' \
+    "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json" >/dev/null
+  grep -Fq 'skip-cert-verify: false' "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
+}
+
+@test "ECH output is generated separately from generic subscriptions" {
+  seed_client_state
+  xiao_state_set_string '.hysteria2.cert_mode' "custom"
+  xiao_state_set_string '.hysteria2.sni' "node.example.com"
+  xiao_state_set_bool '.hysteria2.ech.enabled' true
+  xiao_state_set_string '.hysteria2.ech.config' "AAECAwQ="
+  xiao_generate_outputs
+
+  grep -Fq 'ech=AAECAwQ%3D' "$XIAO_OUTPUT_DIR/hysteria2-ech.txt"
+  ! grep -Fq 'ech=' "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt"
+  [ -s "$XIAO_OUTPUT_DIR/hysteria2-ech-qr.png" ]
+}
+
+@test "Salamander fallback and port hopping outputs remain separate and complete" {
+  seed_client_state
+  local fingerprint
+  fingerprint="$(printf 'BB:%.0s' {1..31})BB"
+  xiao_state_set_bool '.hysteria2.fallback.enabled' true
+  xiao_state_set_number '.hysteria2.fallback.port' 8443
+  xiao_state_set_string '.hysteria2.fallback.password' "fallback-password"
+  xiao_state_set_string '.hysteria2.fallback.obfs_password' "obfs-password"
+  xiao_state_set_string '.hysteria2.fallback.cert_fingerprint_sha256' "$fingerprint"
+  xiao_state_set_string '.hysteria2.fallback.spki_sha256_base64' "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+  xiao_state_set_string '.hysteria2.fallback.hop_ports' "20000-20100"
+  xiao_generate_outputs
+
+  grep -Fq 'example.com:20000-20100/' "$XIAO_OUTPUT_DIR/hysteria2-fallback.txt"
+  grep -Fq 'obfs=salamander' "$XIAO_OUTPUT_DIR/hysteria2-fallback.txt"
+  grep -Fq 'obfs-password=obfs-password' "$XIAO_OUTPUT_DIR/hysteria2-fallback.txt"
+  [ "$(jq 'length' "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json")" -eq 3 ]
+  jq -e '.[2].obfs.type == "salamander"' "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json" >/dev/null
+  grep -Fq 'Xiao-Hysteria2-Fallback' "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
+  ! grep -Fq 'Fallback' "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt"
+}
+
 @test "output regeneration restores root-only file modes" {
   prepare_client_outputs
   chmod 0755 "$XIAO_OUTPUT_DIR"
@@ -556,6 +631,8 @@ file_mode_client() {
   # shellcheck disable=SC2317,SC2329
   xiao_configure_hysteria2() { :; }
   # shellcheck disable=SC2317,SC2329
+  xiao_configure_hysteria2_fallback() { :; }
+  # shellcheck disable=SC2317,SC2329
   xiao_apply_runtime_permissions() { :; }
   # shellcheck disable=SC2317,SC2329
   xiao_write_systemd_units() { :; }
@@ -565,6 +642,8 @@ file_mode_client() {
   xiao_validate_install() { return 0; }
   # shellcheck disable=SC2317,SC2329
   xiao_firewall_apply_port() { :; }
+  # shellcheck disable=SC2317,SC2329
+  xiao_firewall_remove_hop() { :; }
   # shellcheck disable=SC2317,SC2329
   xiao_install_command() { :; }
   # shellcheck disable=SC2317,SC2329

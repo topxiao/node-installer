@@ -20,7 +20,7 @@ The downstream project is intentionally versioned independently:
 
 ```text
 Project: Xiao Node Installer
-Version: 0.1.0
+Version: 0.2.0
 Repository: node-installer
 Script: install.sh
 Command: xiao
@@ -62,7 +62,7 @@ lib/main.sh
    functions, variables, and internal Hysteria2 SNI were renamed to Xiao.
 4. The installed manager is a self-contained script at
    `/opt/xiao/app/install.sh`, exposed through `/usr/local/bin/xiao`.
-5. The downstream version is `0.1.0`; it does not claim to be an upstream
+5. The downstream version is `0.2.0`; it does not claim to be an upstream
    release.
 6. `/opt/kittui` and `/opt/kittui-mobile` remain only as legacy conflict
    detection paths to prevent accidental overlap with an existing upstream
@@ -71,9 +71,20 @@ lib/main.sh
    complete-state requirements for `repair`, binary integrity revalidation,
    cleanup after failed fresh installs, manager/firewall recovery during
    repair, and legacy upstream unit conflict detection.
+8. Hysteria2 is pinned to `app/v2.10.0`. The downstream configuration adds
+   optional public certificates, built-in ACME HTTP-01, HTTPS masquerade
+   targets, and ECH. sing-box `v1.13.12` is downloaded with an architecture-
+   specific pinned SHA-256 only when an ECH key pair must be generated; it is
+   not a runtime dependency.
+9. An optional, separately credentialed Salamander fallback service and
+   installer-owned nftables port-hopping table are available without changing
+   the primary low-overhead Hysteria2 path.
+10. Existing `v0.1.0` state is migrated in place without rotating node
+    credentials. Reconfiguration creates a scoped snapshot and restores the
+    previous state, configuration, certificates, outputs, and units on failure.
 
 Protocol configuration, fixed binary downloads, checksum verification,
 permissions, service isolation, firewall handling, client outputs, and scoped
-uninstall behavior remain derived from the audited upstream core. The recovery
-changes listed above intentionally strengthen the upstream repair and rollback
-control flow without changing either protocol's wire configuration.
+uninstall behavior remain derived from the audited upstream core. The optional
+v0.2.0 Hysteria2 modes intentionally extend the upstream wire configuration;
+the original self-signed default remains available for backward compatibility.

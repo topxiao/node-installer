@@ -1,6 +1,6 @@
 # Xiao Node Installer 单文件版使用手册
 
-本文适用于 Xiao Node Installer `v0.1.0`。
+本文适用于 Xiao Node Installer `v0.2.0`。
 
 生产环境只需要一个文件：
 
@@ -20,6 +20,7 @@ Release 下载二进制和校验文件。
 |---|---:|---|---|
 | VLESS Reality | 443 | TCP | `xiao-xray.service` |
 | Hysteria2 | 443 | UDP | `xiao-hysteria2.service` |
+| Hysteria2 Salamander 备用服务（可选） | 自动或指定 | UDP | `xiao-hysteria2-fallback.service` |
 
 TCP 和 UDP 独立占用端口，因此 Reality 和 Hysteria2 可以同时使用数字端口
 `443`。如果默认端口已被占用，脚本会按候选列表自动选择其他端口：
@@ -35,7 +36,7 @@ Hysteria2 UDP: 443 8443 2053 2083 2087 2096
 - `/opt/xiao/app/install.sh`：独立的托管单文件脚本。
 - `/opt/xiao/output`：节点链接、订阅、二维码和客户端配置。
 - 两个无登录权限的独立服务用户：`xiao-xray`、`xiao-hysteria`。
-- 两个开机自动启动的 systemd 服务。
+- 两个默认开机自动启动的 systemd 服务；启用备用链路时增加第三个服务。
 
 ## 2. 环境要求
 
@@ -55,6 +56,8 @@ ca-certificates curl openssl jq iproute2 tar unzip util-linux
 ```
 
 `qrencode` 是可选依赖。安装失败不会影响节点运行，只会缺少 PNG 二维码。
+启用端口跳跃时脚本按需安装 `nftables`。启用 ECH 时脚本下载并校验固定版本
+sing-box，只用它生成 ECH 密钥，完成后不会把 sing-box 安装为运行时依赖。
 
 服务器需要具备：
 
@@ -133,11 +136,12 @@ sudo bash ./install.sh install
    二进制的版本与 SHA-256。
 5. 生成 Reality UUID、X25519 密钥和 Short ID。
 6. 探测 Reality 目标站点及其 TLS 证书。
-7. 生成 Hysteria2 密码、自签名证书、证书指纹和 SPKI pin。
+7. 按所选模式配置 Hysteria2 自签名证书、内置 ACME 或自定义公共证书。
 8. 选择空闲的 TCP、UDP 端口。
-9. 创建隔离的服务账户、配置和 systemd unit。
+9. 创建隔离的服务账户、配置和 systemd unit；按需生成 ECH 和独立
+   Salamander 备用服务。
 10. 按防火墙模式处理入站端口。
-11. 启动两个服务并验证服务账户、配置和端口监听。
+11. 启动两个默认服务及已启用的备用服务，并验证服务账户、配置和端口监听。
 12. 安装 `xiao` 管理命令。
 13. 生成并验证客户端链接、订阅、二维码和配置文件。
 
@@ -153,6 +157,10 @@ Reality
 Hysteria2
 状态：active
 端口：443/UDP
+证书模式：self-signed
+TLS 域名：xiao.local
+HTTPS 伪装：https://www.cloudflare.com/
+ECH：false
 
 再次查看：
 sudo xiao show
@@ -161,16 +169,19 @@ sudo xiao show
 /opt/xiao/output
 ```
 
-端口可能不是 `443`，应以脚本实际输出为准。只有两个服务均为 `active`、
-相应 TCP/UDP 端口都在监听且输出文件验证通过，脚本才会显示安装完成。
+端口可能不是 `443`，应以脚本实际输出为准。只有两个默认服务和已启用的
+备用服务均为 `active`、相应 TCP/UDP 端口都在监听且输出文件验证通过，
+脚本才会显示安装完成。
 
 如果首次安装在创建运行时资源后失败，脚本会停止并清理本次创建的 Xiao
 服务、unit、服务账户、主机防火墙规则、管理命令和 `/opt/xiao`。使用
 `--force-replace` 时还会按记录尝试恢复冲突备份。系统依赖包不会自动卸载。
 
-如果安装前已经存在有效的 `/opt/xiao/state.json`，失败后脚本不会自动删除
-现有 Xiao 数据，避免把一次重装故障扩大为卸载；终端会提示检查日志并运行
-`sudo xiao repair`。
+如果安装前已经存在有效的 `/opt/xiao/state.json`，脚本会先在
+`/opt/xiao/backup/reconfigure-*` 创建配置快照。重新配置失败时会恢复原
+`state.json`、配置、证书、ACME 数据、客户端输出、托管脚本和 systemd
+unit，并重新启动原服务。二进制可能已经升级到新固定版本，但原节点身份和
+配置不会因此被轮换。
 
 ### 从标准输入安装
 
@@ -178,12 +189,13 @@ sudo xiao show
 
 ```bash
 curl -fsSL \
-  'https://raw.githubusercontent.com/topxiao/node-installer/v0.1.0/install.sh' |
+  'https://raw.githubusercontent.com/topxiao/node-installer/main/install.sh' |
   sudo bash -s -- install
 ```
 
-不要把 `main`、`latest` 等可变分支地址用于无人值守安装。更稳妥的方式是
-先下载、核对哈希，再本地执行。
+当前开发版 URL 使用 `main`。正式发布后，把 `main` 替换为已经推送的
+`v0.2.0` tag。不要引用不存在的 tag；更稳妥的方式是先下载、核对发布哈希，
+再本地执行。
 
 ## 6. 安装参数
 
@@ -191,6 +203,16 @@ curl -fsSL \
 
 ```bash
 sudo bash ./install.sh install \
+  [--hysteria-domain DOMAIN] \
+  [--hysteria-port PORT] \
+  [--hysteria-cert-mode self-signed|acme-http|custom] \
+  [--hysteria-acme-email EMAIL] \
+  [--hysteria-cert FILE --hysteria-key FILE] \
+  [--hysteria-masquerade-url HTTPS_URL] \
+  [--hysteria-ech-public-name DOMAIN | --hysteria-no-ech] \
+  [--hysteria-fallback salamander | --no-hysteria-fallback] \
+  [--hysteria-fallback-port PORT] \
+  [--hysteria-hop-ports START-END | --no-hysteria-hop] \
   [--client CLIENT] \
   [--force-replace] \
   [--server-host IP_OR_DOMAIN] \
@@ -252,6 +274,113 @@ sudo bash ./install.sh install \
 预期结果：探测通过后才生成 Xray 配置；证书不匹配、目标不可达或指向本机
 时安装会停止。
 
+### Hysteria2 证书、域名和伪装
+
+不传新参数时保持兼容默认值：
+
+```text
+证书模式：self-signed
+TLS SNI： xiao.local
+主链路：  标准 QUIC/HTTP/3 外观
+伪装目标：https://www.cloudflare.com/
+```
+
+自签名模式依靠 `insecure=1` 与证书指纹/SPKI pin 组合生成客户端配置。
+它能加密流量，但 `xiao.local` 不是公共可信域名，外观和可验证性都弱于自有
+域名加公共证书。
+
+拥有域名时，推荐使用内置 ACME HTTP-01：
+
+```bash
+sudo bash ./install.sh install \
+  --server-host node.example.com \
+  --hysteria-domain node.example.com \
+  --hysteria-cert-mode acme-http \
+  --hysteria-acme-email admin@example.com \
+  --hysteria-masquerade-url https://www.cloudflare.com/
+```
+
+要求和预期结果：
+
+- `node.example.com` 必须解析到这台 VPS，且公网能够访问 `80/TCP`。
+- 本机和云防火墙都必须放行 `80/TCP`；端口被其他进程占用时安装停止。
+- Hysteria2 自行申请并续期公共证书，ACME 数据保存在 `/opt/xiao/acme`。
+- 客户端链接不再包含 `insecure=1` 或自签名 pin。
+- 未通过 Hysteria2 认证的 HTTP/3 请求会反向代理到所设 HTTPS URL。
+
+已有证书时可使用 custom 模式：
+
+```bash
+sudo bash ./install.sh install \
+  --server-host node.example.com \
+  --hysteria-domain node.example.com \
+  --hysteria-cert-mode custom \
+  --hysteria-cert /root/certs/fullchain.pem \
+  --hysteria-key /root/certs/privkey.pem
+```
+
+脚本会验证证书解析、SAN、剩余有效期和私钥匹配，然后把证书复制到
+`/opt/xiao/certs`。源证书后续续期不会自动同步；续期后必须使用相同参数
+重新运行 `install`。重新配置前会创建快照，失败时恢复原节点。
+
+`--hysteria-port PORT` 可指定主服务 UDP 端口。主服务不启用混淆，保留标准
+HTTP/3 外观和最低额外开销。`--hysteria-masquerade-url` 只接受不含用户密码
+的 HTTPS URL。
+
+### Hysteria2 ECH
+
+ECH 用于加密 QUIC/TLS ClientHello 中的真实 SNI，只影响支持 ECH 的客户端：
+
+```bash
+sudo bash ./install.sh install \
+  --hysteria-domain node.example.com \
+  --hysteria-cert-mode acme-http \
+  --hysteria-acme-email admin@example.com \
+  --hysteria-ech-public-name cloudflare-ech.com
+```
+
+约束和预期结果：
+
+- ECH 不能与 `self-signed` 模式组合。
+- public name 必须是 ASCII/Punycode 域名；它是外部可见的诱饵 SNI。
+- 脚本下载固定 sing-box `v1.13.12`，验证内置 SHA-256 后生成 ECH 密钥；
+  sing-box 不会常驻或成为管理依赖。
+- `/opt/xiao/output/hysteria2-ech.txt` 单独保存带 `ech=` 参数的链接。
+- 不带 ECH 的主节点仍可连接，因此通用订阅不会被强制改成 ECH。
+- `--hysteria-no-ech` 可在重新配置时关闭 ECH。
+
+ECH 只隐藏 SNI，不隐藏服务器 IP、UDP/QUIC 流量特征，也不承诺不会封锁。
+
+### Salamander 备用服务和端口跳跃
+
+备用服务独立于低延迟主链路，使用单独密码、自签名证书和 Salamander：
+
+```bash
+sudo bash ./install.sh install \
+  --hysteria-fallback salamander \
+  --hysteria-fallback-port 8443 \
+  --hysteria-hop-ports 20000-20100
+```
+
+预期结果：
+
+- 新增 `xiao-hysteria2-fallback.service`，监听 `8443/UDP`。
+- 创建安装器专属 nftables 表 `inet xiao_hysteria_hop`，把
+  `20000-20100/UDP` 重定向到备用端口。
+- 启用 `xiao-hysteria2-hop.service` oneshot 辅助单元，确保重启后恢复该表。
+- 主 Hysteria2 服务和 Reality 不改变协议或延迟路径。
+- 原生多端口链接写入 `hysteria2-fallback.txt`；Mihomo 和 sing-box 配置
+  包含使用固定备用端口的节点。
+- 云防火墙应放行 `8443/UDP` 和整个 `20000-20100/UDP` 范围。
+
+端口范围最多 1000 个端口。脚本不会给长期运行的 Hysteria2 服务授予
+`CAP_NET_ADMIN`，只有短时 oneshot 辅助单元拥有建立规则所需能力。卸载或
+关闭跳跃时只删除该项目记录拥有的表和辅助 unit。
+
+使用 `--no-hysteria-hop` 可保留备用服务但关闭跳跃；使用
+`--no-hysteria-fallback` 可关闭备用服务。Salamander 会使该备用流量不再呈现
+标准 HTTP/3 外观，所以它是网络封锁时的备选路径，不是主链路的“叠加增强”。
+
 ### `--client`
 
 指定安装完成后展示哪类客户端信息：
@@ -294,6 +423,8 @@ sudo bash ./install.sh install --manage-firewall
 - 没有活动防火墙：只提示，不主动启用防火墙。
 
 脚本不会操作 VPS 服务商的云防火墙或安全组。
+重新配置已有 Xiao 安装且未显式传入这两个防火墙参数时，会沿用状态中记录的
+`auto` 或 `none` 模式，并清理已不再需要的旧项目端口规则。
 
 ### `--no-firewall`
 
@@ -340,8 +471,13 @@ Reality service: active
 Hysteria2 service: active
 
 端口：Reality 443/TCP, Hysteria2 443/UDP
+Hysteria2 证书：acme-http, SNI: node.example.com, ECH: true
 输出目录：/opt/xiao/output
 ```
+
+启用备用服务时还会显示 `Hysteria2 fallback service`、备用 UDP 端口、
+Salamander 和端口跳跃范围；启用跳跃时还会显示
+`Hysteria2 hop service: active`。
 
 `status` 只读取已有的 `/opt/xiao/state.json`，不会创建目录或空状态文件。
 状态文件缺失、是符号链接、JSON 无效或记录的根目录不匹配时，命令会报错退出。
@@ -362,6 +498,20 @@ active
 active
 enabled
 enabled
+```
+
+启用备用服务时，再验证：
+
+```bash
+systemctl is-active xiao-hysteria2-fallback.service
+systemctl is-enabled xiao-hysteria2-fallback.service
+```
+
+启用端口跳跃时，辅助单元也应为 `active`、`enabled`：
+
+```bash
+systemctl is-active xiao-hysteria2-hop.service
+systemctl is-enabled xiao-hysteria2-hop.service
 ```
 
 ### 验证端口监听
@@ -415,12 +565,12 @@ sudo xiao show --client all
 
 | 客户端值 | 预期展示 |
 |---|---|
-| `shadowrocket` | Reality、Hysteria2 推荐链接；终端条件允许时显示二维码 |
+| `shadowrocket` | Reality、Hysteria2 推荐链接及已启用的 Salamander 备用链接 |
 | `v2rayn` | Reality、Hysteria2 推荐链接和推荐订阅路径 |
 | `v2rayng` | Reality、Hysteria2 兼容链接和兼容订阅路径 |
 | `mihomo` | 完整 Mihomo 配置和 Proxy Provider 路径 |
 | `sing-box` | modern、legacy 完整配置及 outbounds 路径 |
-| `all` | 全部链接、订阅、二维码和配置路径 |
+| `all` | 全部链接（含已启用的 ECH/Salamander）、订阅、二维码和配置路径 |
 | `skip` | 只显示输出目录和稍后查看提示 |
 
 `show` 只读取已有凭据，不会轮换 UUID、密钥、密码或端口。
@@ -441,6 +591,8 @@ sudo xiao show --client all
 | `hysteria2-secure.txt` | Hysteria2 推荐链接，包含证书校验信息 |
 | `hysteria2-compat.txt` | Hysteria2 最大兼容链接 |
 | `hysteria2-hy2-alias.txt` | `hy2://` 备用别名 |
+| `hysteria2-ech.txt` | 可选的原生 ECH 链接，不进入通用订阅 |
+| `hysteria2-fallback.txt` | 可选的 Salamander/多端口备用链接，不进入通用订阅 |
 | `share-links.txt` | Reality 与推荐 Hysteria2 链接 |
 | `subscription-recommended-raw.txt` | 两节点推荐原始订阅 |
 | `subscription-recommended-base64.txt` | 两节点推荐 Base64 订阅 |
@@ -486,15 +638,16 @@ sudo xiao repair
 
 `repair` 会：
 
-- 先校验 `state.json` 是否包含完整的节点身份、Reality 密钥和两个端口；
+- 先校验 `state.json` 是否包含完整的节点身份、Reality 密钥和必要端口；
   状态缺失或不完整时直接停止，不用新凭据覆盖原节点。
-- 重新确保两个服务用户存在。
+- 将旧 `v0.1.0` 状态原子迁移到当前结构，不轮换已有节点凭据。
+- 重新确保两个隔离服务用户存在。
 - 复核固定版本二进制的 SHA-256；缺失、不匹配或版本不符时重新下载并校验。
-- 根据 `state.json` 重写 Reality 与 Hysteria2 配置；仅在 Hysteria2 证书或
-  私钥缺失时重新生成证书。
+- 根据 `state.json` 重写 Reality、Hysteria2 主服务和已启用的备用服务配置；
+  自签名证书缺失时才重新生成，ACME 和 ECH 状态继续沿用。
 - 重新应用权限和 systemd unit。
 - 按原状态中的 `auto` 或 `none` 模式恢复主机防火墙处理。
-- 重新启动并验证两个服务。
+- 重新启动并验证两个默认服务，以及已启用的备用服务。
 - 重新生成客户端输出。
 - 恢复 `/opt/xiao/app/install.sh` 和 `/usr/local/bin/xiao` 管理入口。
 
@@ -514,13 +667,14 @@ Hysteria2 密码和端口。Hysteria2 证书文件缺失时会生成新证书，
 sudo xiao status
 ```
 
-两个服务应恢复为 `active`。
+两个默认服务和已启用的备用服务应恢复为 `active`。
 
 ### 手动重启
 
 ```bash
 sudo systemctl restart xiao-xray.service
 sudo systemctl restart xiao-hysteria2.service
+sudo systemctl restart xiao-hysteria2-fallback.service  # 仅启用时
 ```
 
 手动重启不会重新生成节点凭据。
@@ -532,6 +686,7 @@ sudo systemctl restart xiao-hysteria2.service
 ```bash
 sudo journalctl -u xiao-xray.service -n 100 --no-pager
 sudo journalctl -u xiao-hysteria2.service -n 100 --no-pager
+sudo journalctl -u xiao-hysteria2-fallback.service -n 100 --no-pager
 ```
 
 安装器诊断日志位于：
@@ -575,6 +730,28 @@ sudo journalctl -u xiao-hysteria2.service -n 100 --no-pager
 
 换用证书、SNI 和网络可达性均正常的站点后重新安装。
 
+### ACME 服务启动失败
+
+依次检查：
+
+1. `--hysteria-domain` 的 A/AAAA 记录是否指向这台 VPS。
+2. `80/TCP` 是否被 Web 服务占用。
+3. 主机防火墙、云防火墙和安全组是否允许公网访问 `80/TCP`。
+4. `sudo journalctl -u xiao-hysteria2.service -n 100 --no-pager` 的 ACME 错误。
+5. VPS 系统时间和 CA 网络可达性。
+
+不要用 `insecure` 或关闭证书验证来掩盖 ACME 失败。需要保留现有 Web 服务
+时，使用外部 DNS-01/证书工具签发证书，再选择 `custom` 模式。
+
+### 备用链接无法连接
+
+- 云防火墙必须放行客户端链接中的整个 UDP 跳跃范围。
+- Mihomo/sing-box 生成配置使用固定备用端口，该端口也必须放行。
+- 检查 nftables 表：`sudo nft list table inet xiao_hysteria_hop`。
+- 检查备用服务：`sudo systemctl status xiao-hysteria2-fallback.service`。
+- 如果客户端不支持 URI 的多端口格式，使用生成的 Mihomo/sing-box 固定端口
+  配置，或重新安装时加 `--no-hysteria-hop`。
+
 ### 检测到已有 Xray、Hysteria2 或 3X-UI
 
 默认结果是停止安装。这是保护行为，不是脚本故障。
@@ -607,7 +784,8 @@ sudo xiao uninstall
 预期删除或撤销：
 
 - 脚本记录为自己创建的 UFW/firewalld 规则。
-- 两个 Xiao systemd 服务及其 unit。
+- 两个默认 Xiao systemd 服务、可选备用服务及其 unit。
+- 安装器记录拥有的 `inet xiao_hysteria_hop` nftables 表及其 oneshot unit。
 - 脚本记录为自己创建的服务账户。
 - `/opt/xiao`。
 - `/usr/local/bin/xiao`。
@@ -633,21 +811,25 @@ sudo xiao uninstall
 
 ```bash
 systemctl status xiao-xray.service \
-  xiao-hysteria2.service --no-pager
+  xiao-hysteria2.service \
+  xiao-hysteria2-fallback.service \
+  xiao-hysteria2-hop.service --no-pager
 command -v xiao
 test ! -e /opt/xiao
 ```
 
-预期两个服务均不存在，`command -v` 无输出，最后一条命令返回成功。
+预期四个项目 unit 均不存在，`command -v` 无输出，最后一条命令返回成功。
 
 ## 13. 最终成功检查表
 
 部署完成应同时满足：
 
-- `sudo xiao status` 显示两个服务都是 `active`。
-- systemd 显示两个服务都是 `enabled`。
+- `sudo xiao status` 显示两个默认服务都是 `active`。
+- systemd 显示两个默认服务都是 `enabled`。
+- 启用备用服务时，它也必须同时为 `active`、`enabled`。
 - Reality 实际端口存在 TCP 监听。
 - Hysteria2 实际端口存在 UDP 监听。
+- 启用端口跳跃时，专属 nftables 表存在且云防火墙已放行整个 UDP 范围。
 - 云防火墙放行对应的 TCP、UDP 端口。
 - `/opt/xiao/output` 中存在非空节点和配置文件。
 - 实际客户端能够分别连接 Reality 和 Hysteria2。
