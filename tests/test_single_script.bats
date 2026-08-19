@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# shellcheck disable=SC2016  # literal source-code assertions intentionally use single quotes
 
 setup() {
   export PROJECT_ROOT="$BATS_TEST_DIRNAME/.."
@@ -40,7 +41,7 @@ setup() {
     printf "%s\n" "$count"
   ' _ "$SCRIPT"
   [ "$status" -eq 0 ]
-  [ "$output" -eq 164 ]
+  [ "$output" -eq 172 ]
 }
 
 @test "managed runtime is self-contained and executable" {
@@ -53,7 +54,8 @@ setup() {
   ' _ "$SCRIPT" "$runtime"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Xiao Node Installer"* ]]
-  ! grep -Eq 'source[[:space:]]+.*lib/|PROJECT_DIR=' "$runtime"
+  run grep -Eq 'source[[:space:]]+.*lib/|PROJECT_DIR=' "$runtime"
+  [ "$status" -ne 0 ]
 }
 
 @test "managed runtime preserves the complete function inventory" {
@@ -69,7 +71,7 @@ setup() {
       wc -l
   ' _ "$SCRIPT" "$runtime"
   [ "$status" -eq 0 ]
-  [ "$output" -eq 164 ]
+  [ "$output" -eq 172 ]
 }
 
 @test "Reality target candidates are probed in deterministic order" {
@@ -101,15 +103,19 @@ setup() {
     www.intel.com www.nvidia.com www.apple.com; do
     grep -Fq "$candidate:443" "$SCRIPT"
   done
-  ! grep -Fq 'REALITY_DEFAULT_TARGET=' "$SCRIPT"
-  ! grep -Fq 'REALITY_DEFAULT_SNI=' "$SCRIPT"
+  run grep -Fq 'REALITY_DEFAULT_TARGET=' "$SCRIPT"
+  [ "$status" -ne 0 ]
+  run grep -Fq 'REALITY_DEFAULT_SNI=' "$SCRIPT"
+  [ "$status" -ne 0 ]
   candidate_line="$(grep -m1 '^REALITY_TARGET_CANDIDATES=' "$SCRIPT")"
   [[ "$candidate_line" != *"www.cloudflare.com"* ]]
 }
 
 @test "install command does not remove its managed install script" {
-  ! grep -Fq 'rm -f -- "$app_dir/install.sh"' "$SCRIPT"
-  ! grep -Fq 'rm -rf -- "${app_dir:?}/lib"' "$SCRIPT"
+  run grep -Fq 'rm -f -- "$app_dir/install.sh"' "$SCRIPT"
+  [ "$status" -ne 0 ]
+  run grep -Fq 'rm -rf -- "${app_dir:?}/lib"' "$SCRIPT"
+  [ "$status" -ne 0 ]
   grep -Fq 'runtime_script="$app_dir/install.sh"' "$SCRIPT"
   grep -Fq 'exec "$runtime_script" "\$@"' "$SCRIPT"
 }
@@ -142,7 +148,8 @@ setup() {
   grep -Fq 'SING_BOX_ECH_VERSION="${SING_BOX_ECH_VERSION:-1.13.12}"' "$SCRIPT"
   grep -Fq 'xiao_verify_sha256' "$SCRIPT"
   grep -Fq 'SHA-256 校验失败' "$SCRIPT"
-  ! grep -Fq 'releases/latest' "$SCRIPT"
+  run grep -Fq 'releases/latest' "$SCRIPT"
+  [ "$status" -ne 0 ]
 }
 
 @test "all client output families remain present" {
@@ -170,6 +177,10 @@ setup() {
   grep -Fq 'xiao_validate_uninstall_scope' "$SCRIPT"
   grep -Fq 'xiao_require_existing_state' "$SCRIPT"
   grep -Fq 'xiao_firewall_remove_recorded' "$SCRIPT"
+  grep -Fq 'xiao_parse_uninstall_args "$@"' "$SCRIPT"
+  grep -Fq 'xiao_uninstall_protocol "$XIAO_PROTOCOL"' "$SCRIPT"
+  grep -Fq "xiao_state_set_json '.reality' '{\"enabled\":false}'" "$SCRIPT"
+  grep -Fq "xiao_state_set_json '.hysteria2' '{\"enabled\":false}'" "$SCRIPT"
 }
 
 @test "port hopping uses a persistent short-lived capability unit" {
@@ -194,6 +205,7 @@ setup() {
 }
 
 @test "legacy upstream services remain in conflict detection only" {
-  grep -Fq 'kittui-mobile-xray.service kittui-mobile-hysteria2.service' "$SCRIPT"
-  [ "$(grep -Eic 'kittui|kit[[:space:]]*tui' "$SCRIPT")" -eq 3 ]
+  grep -Fq 'kittui-mobile-xray.service' "$SCRIPT"
+  grep -Fq 'kittui-mobile-hysteria2.service' "$SCRIPT"
+  [ "$(grep -Eic 'kittui|kit[[:space:]]*tui' "$SCRIPT")" -eq 4 ]
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # literal source-code assertions intentionally use single quotes
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -48,13 +49,14 @@ if grep -Eq '(^|[^A-Za-z0-9_])(KML_|kml_)' "$SCRIPT"; then
 fi
 
 legacy_brand_lines="$(grep -Eic 'kittui|kit[[:space:]]*tui' "$SCRIPT" || true)"
-if [[ "$legacy_brand_lines" -ne 3 ]]; then
+if [[ "$legacy_brand_lines" -ne 4 ]]; then
   printf 'Unexpected runtime legacy-brand reference count: %s\n' "$legacy_brand_lines" >&2
   exit 1
 fi
 grep -Fq '# Integrated from kittui-mobile-v0.2.0-beta.3.tar.gz.' "$SCRIPT"
 grep -Fq '/opt/kittui /opt/kittui-mobile' "$SCRIPT"
-grep -Fq 'kittui-mobile-xray.service kittui-mobile-hysteria2.service' "$SCRIPT"
+grep -Fq 'kittui-mobile-xray.service' "$SCRIPT"
+grep -Fq 'kittui-mobile-hysteria2.service' "$SCRIPT"
 
 if grep -Fq 'releases/latest' "$SCRIPT"; then
   printf 'Mutable latest download URL is forbidden.\n' >&2
@@ -127,6 +129,6 @@ for repair_requirement in \
 done
 
 bash "$SCRIPT" --help >/dev/null
-cat "$SCRIPT" | bash -s -- --help >/dev/null
+bash -s -- --help < "$SCRIPT" >/dev/null
 
 printf 'Static validation passed.\n'

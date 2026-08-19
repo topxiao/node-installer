@@ -82,6 +82,10 @@ lib/main.sh
 10. Existing `v0.1.0` state is migrated in place without rotating node
     credentials. Reconfiguration creates a scoped snapshot and restores the
     previous state, configuration, certificates, outputs, and units on failure.
+11. Install and uninstall support selecting Reality, Hysteria2, or both. The
+    enabled protocol set is persisted, and partial uninstall regenerates
+    firewall rules, services, subscriptions, and client configurations for the
+    remaining protocol.
 
 Protocol configuration, fixed binary downloads, checksum verification,
 permissions, service isolation, firewall handling, client outputs, and scoped

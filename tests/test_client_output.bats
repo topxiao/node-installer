@@ -86,6 +86,8 @@ seed_client_state() {
   fingerprint="$(printf 'AA:%.0s' {1..31})AA"
   xiao_state_init
   xiao_state_set_string '.server_host' "example.com"
+  xiao_state_set_bool '.reality.enabled' true
+  xiao_state_set_bool '.hysteria2.enabled' true
   xiao_state_set_string '.reality.uuid' "11111111-1111-4111-8111-111111111111"
   xiao_state_set_string '.reality.private_key' "fakePrivateKey_-"
   xiao_state_set_string '.reality.public_key' "fakePublicKey_-"
@@ -143,6 +145,28 @@ file_mode_client() {
   [ "$XIAO_CLIENT" = "shadowrocket" ]
   xiao_parse_install_args --client=v2rayN
   [ "$XIAO_CLIENT" = "v2rayn" ]
+}
+
+@test "protocol parser defaults to all and accepts install and uninstall selectors" {
+  xiao_parse_install_args
+  [ "$XIAO_PROTOCOL" = "all" ]
+  xiao_parse_install_args --protocol reality
+  [ "$XIAO_PROTOCOL" = "reality" ]
+  xiao_parse_install_args --protocol=hy2
+  [ "$XIAO_PROTOCOL" = "hysteria2" ]
+  xiao_parse_uninstall_args --protocol hysteria2
+  [ "$XIAO_PROTOCOL" = "hysteria2" ]
+}
+
+@test "protocol parser rejects invalid selectors and cross-protocol options" {
+  run xiao_parse_install_args --protocol unknown
+  [ "$status" -ne 0 ]
+  run xiao_parse_install_args --protocol reality --hysteria-port 8443
+  [ "$status" -ne 0 ]
+  run xiao_parse_install_args --protocol hysteria2 --reality-sni example.com
+  [ "$status" -ne 0 ]
+  run xiao_parse_uninstall_args --protocol unknown
+  [ "$status" -ne 0 ]
 }
 
 @test "install parser rejects missing and duplicate client options" {
@@ -222,9 +246,9 @@ file_mode_client() {
   [ ! -e "$XIAO_QR_CALL_LOG" ]
   [[ "$output" != *"请选择你正在使用的客户端"* ]]
   [[ "$output" == *"输出目录："* ]]
-  [[ "$output" == *"sudo xiao show --client shadowrocket"* ]]
+  [[ "$output" == *"xiao show --client shadowrocket"* ]]
   [[ "$output" == *"云防火墙、安全组或前置 ACL"* ]]
-  [ "$(grep -cFx 'sudo xiao show' <<<"$output")" -eq 1 ]
+  [ "$(grep -cFx 'xiao show' <<<"$output")" -eq 1 ]
   warning_line="$(grep -nF '警告：以下节点链接包含访问凭据' <<<"$output" | cut -d: -f1)"
   reality_line="$(grep -nF 'vless://' <<<"$output" | cut -d: -f1)"
   [ "$warning_line" -lt "$reality_line" ]
@@ -241,7 +265,7 @@ file_mode_client() {
   [[ "$output" == *"hysteria2://"* ]]
   [[ "$output" != *"vless://"* ]]
   [[ "$output" != *"二维码"* ]]
-  [[ "$output" == *"sudo xiao show"* ]]
+  [[ "$output" == *"xiao show"* ]]
 }
 
 @test "install summary continues with Reality when Hysteria2 link is missing" {
@@ -256,7 +280,7 @@ file_mode_client() {
   [[ "$output" != *"hysteria2://"* ]]
   [[ "$output" != *"hy2://"* ]]
   [[ "$output" != *"二维码"* ]]
-  [[ "$output" == *"sudo xiao show --client shadowrocket"* ]]
+  [[ "$output" == *"xiao show --client shadowrocket"* ]]
 }
 
 @test "install summary prints special URI characters literally" {
@@ -265,6 +289,8 @@ file_mode_client() {
   # shellcheck disable=SC2016
   local secure='hysteria2://p@ss@example.com:443?sni=test&literal=$PATH&value=*?[x]#B%20C'
   xiao_state_init
+  xiao_state_set_bool '.reality.enabled' true
+  xiao_state_set_bool '.hysteria2.enabled' true
   printf '%s\n' "$reality" > "$XIAO_OUTPUT_DIR/reality.txt"
   printf '%s\n' "$secure" > "$XIAO_OUTPUT_DIR/hysteria2-secure.txt"
   XIAO_CLIENT="shadowrocket"
@@ -285,7 +311,7 @@ file_mode_client() {
   [[ "$output" == *"节点和配置已保存到"* ]]
   [[ "$output" == *"再次查看："* ]]
   [[ "$output" != *"稍后查看："* ]]
-  [ "$(grep -cFx 'sudo xiao show' <<<"$output")" -eq 1 ]
+  [ "$(grep -cFx 'xiao show' <<<"$output")" -eq 1 ]
   [[ "$output" != *"vless://"* ]]
   [[ "$output" != *"hysteria2://"* ]]
   [[ "$output" != *"hy2://"* ]]
@@ -426,7 +452,7 @@ file_mode_client() {
   [[ "$output" == *"节点和配置已保存到"* ]]
   [[ "$output" == *"$XIAO_OUTPUT_DIR"* ]]
   [[ "$output" == *"稍后查看："* ]]
-  [ "$(grep -cFx 'sudo xiao show' <<<"$output")" -eq 1 ]
+  [ "$(grep -cFx 'xiao show' <<<"$output")" -eq 1 ]
   [[ "$output" != *"vless://"* ]]
   [[ "$output" != *"hysteria2://"* ]]
   [[ "$output" != *"hy2://"* ]]
@@ -457,6 +483,8 @@ file_mode_client() {
 
 @test "URI readers select the first valid line and remove CRLF" {
   xiao_state_init
+  xiao_state_set_bool '.reality.enabled' true
+  xiao_state_set_bool '.hysteria2.enabled' true
   printf 'comment\r\ninvalid\r\nvless://first-fake\r\nvless://second-fake\r\n' > "$XIAO_OUTPUT_DIR/reality.txt"
   printf 'comment\r\nhysteria2://secure-fake\r\n' > "$XIAO_OUTPUT_DIR/hysteria2-secure.txt"
   printf 'hy2://compat-fake\r\n' > "$XIAO_OUTPUT_DIR/hysteria2-compat.txt"
@@ -468,6 +496,8 @@ file_mode_client() {
 
 @test "URI readers reject empty files wrong schemes symlinks and outside paths" {
   xiao_state_init
+  xiao_state_set_bool '.reality.enabled' true
+  xiao_state_set_bool '.hysteria2.enabled' true
   : > "$XIAO_OUTPUT_DIR/reality.txt"
   printf '%s\n' 'https://not-a-node.example' > "$XIAO_OUTPUT_DIR/hysteria2-secure.txt"
   printf '%s\n' 'hy2://outside-fake' > "$XIAO_TEST_TMPDIR/outside"
@@ -555,13 +585,40 @@ file_mode_client() {
   [ ! -e "$XIAO_OUTPUT_DIR/hysteria2-q.png" ]
 }
 
+@test "Reality-only output contains one node and removes Hysteria2 artifacts" {
+  seed_client_state
+  xiao_state_set_json '.hysteria2' '{"enabled":false}'
+  xiao_generate_outputs
+
+  [ "$(wc -l < "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt" | tr -d ' ')" -eq 1 ]
+  [ -s "$XIAO_OUTPUT_DIR/reality.txt" ]
+  [ ! -e "$XIAO_OUTPUT_DIR/hysteria2.txt" ]
+  [ "$(jq -r '.[].tag' "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json")" = "Xiao-Reality" ]
+  run grep -Fq 'Xiao-Hysteria2' "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
+  [ "$status" -ne 0 ]
+}
+
+@test "Hysteria2-only output contains one node and removes Reality artifacts" {
+  seed_client_state
+  xiao_state_set_json '.reality' '{"enabled":false}'
+  xiao_generate_outputs
+
+  [ "$(wc -l < "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt" | tr -d ' ')" -eq 1 ]
+  [ -s "$XIAO_OUTPUT_DIR/hysteria2.txt" ]
+  [ ! -e "$XIAO_OUTPUT_DIR/reality.txt" ]
+  [ "$(jq -r '.[].tag' "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json")" = "Xiao-Hysteria2" ]
+  run grep -Fq 'Xiao-Reality' "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
+  [ "$status" -ne 0 ]
+}
+
 @test "public certificate mode omits insecure and pin parameters" {
   seed_client_state
   xiao_state_set_string '.hysteria2.cert_mode' "custom"
   xiao_state_set_string '.hysteria2.sni' "node.example.com"
   xiao_generate_outputs
 
-  ! grep -Eq '[?&](insecure|pinSHA256)=' "$XIAO_OUTPUT_DIR/hysteria2-secure.txt"
+  run grep -Eq '[?&](insecure|pinSHA256)=' "$XIAO_OUTPUT_DIR/hysteria2-secure.txt"
+  [ "$status" -ne 0 ]
   jq -e '.[1].tls.insecure == false and (.[1].tls | has("certificate_public_key_sha256") | not)' \
     "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json" >/dev/null
   grep -Fq 'skip-cert-verify: false' "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
@@ -576,7 +633,8 @@ file_mode_client() {
   xiao_generate_outputs
 
   grep -Fq 'ech=AAECAwQ%3D' "$XIAO_OUTPUT_DIR/hysteria2-ech.txt"
-  ! grep -Fq 'ech=' "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt"
+  run grep -Fq 'ech=' "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt"
+  [ "$status" -ne 0 ]
   [ -s "$XIAO_OUTPUT_DIR/hysteria2-ech-qr.png" ]
 }
 
@@ -599,7 +657,8 @@ file_mode_client() {
   [ "$(jq 'length' "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json")" -eq 3 ]
   jq -e '.[2].obfs.type == "salamander"' "$XIAO_OUTPUT_DIR/sing-box-outbounds-modern.json" >/dev/null
   grep -Fq 'Xiao-Hysteria2-Fallback' "$XIAO_OUTPUT_DIR/mihomo-provider.yaml"
-  ! grep -Fq 'Fallback' "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt"
+  run grep -Fq 'Fallback' "$XIAO_OUTPUT_DIR/subscription-recommended-raw.txt"
+  [ "$status" -ne 0 ]
 }
 
 @test "output regeneration restores root-only file modes" {

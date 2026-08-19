@@ -1,4 +1,5 @@
 xiao_abort_on_conflicts_without_force
+xiao_apply_enabled_firewall
 xiao_apply_hysteria_permissions
 xiao_apply_output_permissions
 xiao_apply_runtime_permissions
@@ -49,6 +50,7 @@ xiao_is_ipv4
 xiao_is_ipv6
 xiao_json_escape
 xiao_main
+xiao_normalize_protocol
 xiao_normalize_server_host
 xiao_now
 xiao_output_client_from_choice
@@ -81,6 +83,7 @@ xiao_output_terminal_width
 xiao_parse_install_args
 xiao_parse_reality_target
 xiao_parse_show_args
+xiao_parse_uninstall_args
 xiao_path_exists_nonempty
 xiao_pkg_install
 xiao_port_candidates
@@ -89,9 +92,12 @@ xiao_port_owner
 xiao_prepare_dirs
 xiao_prepare_output_state
 xiao_proto_upper
+xiao_protocol_enabled
+xiao_protocol_selected
 xiao_random_password
 xiao_reality_link
 xiao_reality_probe_target
+xiao_remove_protocol_user
 xiao_remove_recorded_service_users
 xiao_render_hysteria_fallback_unit
 xiao_render_hysteria_hop_unit
@@ -128,6 +134,8 @@ xiao_state_set_string
 xiao_status
 xiao_success_summary
 xiao_uninstall
+xiao_uninstall_all
+xiao_uninstall_protocol
 xiao_uri_encode
 xiao_uri_fragment_encode
 xiao_uri_host

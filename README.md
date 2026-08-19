@@ -30,7 +30,7 @@ curl -fL --proto '=https' --tlsv1.2 \
   -o install.sh \
   https://raw.githubusercontent.com/topxiao/node-installer/main/install.sh
 chmod +x install.sh
-sudo bash install.sh install
+bash install.sh install
 ```
 
 脚本也支持从标准输入执行：
@@ -38,7 +38,7 @@ sudo bash install.sh install
 ```bash
 curl -fsSL \
   https://raw.githubusercontent.com/topxiao/node-installer/main/install.sh |
-  sudo bash -s -- install
+  bash -s -- install
 ```
 
 当前开发版示例使用 `main`。正式发布后，应把 URL 中的 `main` 替换为已经
@@ -47,6 +47,7 @@ curl -fsSL \
 ## 安装选项
 
 ```text
+--protocol reality|hysteria2|all
 --hysteria-domain DOMAIN
 --hysteria-port PORT
 --hysteria-cert-mode self-signed|acme-http|custom
@@ -69,6 +70,15 @@ curl -fsSL \
 --manage-firewall
 --no-firewall
 ```
+
+不指定 `--protocol` 时保持原行为，同时安装 Reality 和 Hysteria2。只安装一个协议：
+
+```bash
+bash install.sh install --protocol reality
+bash install.sh install --protocol hysteria2
+```
+
+`hy2` 可作为 `hysteria2` 的简写。以后可再次运行安装命令添加另一个协议，已有协议会保留。
 
 未提供 `--reality-target` 和 `--reality-sni` 时，新安装会按固定顺序探测内置候选目标，要求 TLS 1.3、ALPN `h2` 和证书 SAN 校验全部通过。已有节点继续使用 `state.json` 中记录的 Reality target，不会在 `repair` 时自动轮换。
 
@@ -99,7 +109,7 @@ TCP 和 UDP 独立检测，因此两种协议可以同时使用数字端口 `443
 使用自有域名和内置 ACME 的推荐主链路示例：
 
 ```bash
-sudo bash install.sh install \
+bash install.sh install \
   --server-host node.example.com \
   --hysteria-domain node.example.com \
   --hysteria-cert-mode acme-http \
@@ -110,7 +120,7 @@ sudo bash install.sh install \
 在此基础上启用 ECH，并增加不影响主链路延迟的 Salamander 备用服务：
 
 ```bash
-sudo bash install.sh install \
+bash install.sh install \
   --server-host node.example.com \
   --hysteria-domain node.example.com \
   --hysteria-cert-mode acme-http \
@@ -122,18 +132,22 @@ sudo bash install.sh install \
 ```
 
 第二个示例需要同时在云防火墙中放行 `8443/UDP` 和
-`20000-20100/UDP`。ECH 与端口跳跃的客户端支持情况不同，通用两节点订阅
-仍只包含 Reality 和 Hysteria2 主节点；专项链接单独保存在输出目录。
+`20000-20100/UDP`。ECH 与端口跳跃的客户端支持情况不同；同时安装两个协议时，
+通用订阅只包含 Reality 和 Hysteria2 主节点，专项链接单独保存在输出目录。
 
 ## 安装后管理
 
 ```bash
-sudo xiao status
-sudo xiao show
-sudo xiao show --client shadowrocket
-sudo xiao repair
-sudo xiao uninstall
+xiao status
+xiao show
+xiao show --client shadowrocket
+xiao repair
+xiao uninstall
+xiao uninstall --protocol reality
+xiao uninstall --protocol hysteria2
 ```
+
+不带 `--protocol` 的卸载会删除两个协议和 Xiao 管理目录。指定单个协议时，另一个协议、服务和重新生成的客户端输出会保留；如果卸载的是最后一个协议，则自动执行完整卸载。
 
 安装时会生成独立的托管单文件：
 

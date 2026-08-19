@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# shellcheck disable=SC2034  # setup variables are consumed indirectly by sourced functions
 
 setup() {
   export PROJECT_ROOT="$BATS_TEST_DIRNAME/.."
@@ -118,6 +119,8 @@ mock_install_prerequisites() {
   [ "$(jq -r '.version' "$XIAO_STATE_FILE")" = "$XIAO_VERSION" ]
   [ "$(jq -r '.reality.uuid' "$XIAO_STATE_FILE")" = "keep-reality-uuid" ]
   [ "$(jq -r '.hysteria2.password' "$XIAO_STATE_FILE")" = "keep-hysteria-password" ]
+  [ "$(jq -r '.reality.enabled' "$XIAO_STATE_FILE")" = "true" ]
+  [ "$(jq -r '.hysteria2.enabled' "$XIAO_STATE_FILE")" = "true" ]
   [ "$(jq -r '.hysteria2.cert_mode' "$XIAO_STATE_FILE")" = "self-signed" ]
   [ "$(jq -r '.hysteria2.fallback.enabled' "$XIAO_STATE_FILE")" = "false" ]
   [ "$(jq -r '.firewall.hop.owned' "$XIAO_STATE_FILE")" = "false" ]
