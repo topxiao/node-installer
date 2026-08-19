@@ -2,7 +2,7 @@
   "use strict";
 
   const repository = "topxiao/node-installer";
-  const allowedVersions = new Set(["v0.2.0", "main"]);
+  const allowedVersions = new Set(["v0.3.0", "main"]);
   const allowedProtocols = new Set(["all", "reality", "hysteria2"]);
   const allowedClients = new Set(["", "shadowrocket", "v2rayn", "v2rayng", "mihomo", "sing-box", "all", "skip"]);
 
@@ -56,7 +56,7 @@
 
   function normalizeConfig(input) {
     return {
-      version: String(input.version || "v0.2.0").trim(),
+      version: String(input.version || "v0.3.0").trim(),
       protocol: String(input.protocol || "all").trim(),
       serverHost: String(input.serverHost || "").trim(),
       client: String(input.client || "").trim(),

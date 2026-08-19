@@ -20,7 +20,7 @@ The downstream project is intentionally versioned independently:
 
 ```text
 Project: Xiao Node Installer
-Version: 0.2.0
+Version: 0.3.0
 Repository: node-installer
 Script: install.sh
 Command: xiao
@@ -62,7 +62,7 @@ lib/main.sh
    functions, variables, and internal Hysteria2 SNI were renamed to Xiao.
 4. The installed manager is a self-contained script at
    `/opt/xiao/app/install.sh`, exposed through `/usr/local/bin/xiao`.
-5. The downstream version is `0.2.0`; it does not claim to be an upstream
+5. The downstream version is `0.3.0`; it does not claim to be an upstream
    release.
 6. `/opt/kittui` and `/opt/kittui-mobile` remain only as legacy conflict
    detection paths to prevent accidental overlap with an existing upstream

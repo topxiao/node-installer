@@ -7,12 +7,12 @@ set -euo pipefail
 # 185708092eb1de8107861f2b9a35ac09953d332dc17bcd245269634dd01a58e7
 #
 # Upstream module bodies remain in their original load order. Downstream
-# identity, standalone persistence, safety hardening, and the optional v0.2.0
-# Hysteria2 modes are documented in UPSTREAM.md.
+# identity, standalone persistence, safety hardening, and optional downstream
+# transport modes are documented in UPSTREAM.md.
 # --- upstream: lib/constants.sh ---
 # shellcheck disable=SC2034  # retained in the generated runtime identity header
 XIAO_NAME="Xiao Node Installer"
-XIAO_VERSION="${XIAO_VERSION:-0.2.0}"
+XIAO_VERSION="${XIAO_VERSION:-0.3.0}"
 XIAO_ROOT="${XIAO_ROOT:-/opt/xiao}"
 XIAO_BIN_DIR="$XIAO_ROOT/bin"
 XIAO_CONFIG_DIR="$XIAO_ROOT/config"
@@ -1028,7 +1028,7 @@ set -euo pipefail
 # This file is self-contained and does not source repository-side libraries.
 
 XIAO_NAME="Xiao Node Installer"
-XIAO_VERSION="${XIAO_VERSION:-0.2.0}"
+XIAO_VERSION="${XIAO_VERSION:-0.3.0}"
 XIAO_ROOT="${XIAO_ROOT:-/opt/xiao}"
 XIAO_BIN_DIR="$XIAO_ROOT/bin"
 XIAO_CONFIG_DIR="$XIAO_ROOT/config"

@@ -1,6 +1,6 @@
 # Xiao Node Installer — Single Script
 
-Xiao Node Installer `v0.2.0` 是一个可读、独立的 Bash 单文件安装器，
+Xiao Node Installer `v0.3.0` 是一个可读、独立的 Bash 单文件安装器，
 用于在 Ubuntu/Debian VPS 上部署 VLESS Reality 和 Hysteria2。完整核心
 逻辑已经合并进 `install.sh`，安装时不下载或执行其他项目的脚本源码。
 
@@ -23,9 +23,10 @@ https://topxiao.github.io/node-installer/
 Xray 与 Hysteria2 二进制仍按上游设计从各自官方固定 release 下载，
 并在安装前验证官方校验文件。
 
-`v0.2.0` 在保留原有默认行为的基础上增加了 Hysteria2 公共证书、内置
-ACME HTTP-01、ECH、HTTPS 伪装目标、Salamander 备用服务和 UDP 端口跳跃。
-这些能力均为可选项；不传新参数时仍使用原来的自签名证书模式。
+`v0.3.0` 包含 Hysteria2 公共证书、内置 ACME HTTP-01、ECH、HTTPS 伪装
+目标、Salamander 备用服务和 UDP 端口跳跃，并增加 Reality 安全目标自动探测、
+按协议安装/卸载以及网页命令生成器。这些能力均保持兼容默认值；不指定
+`--protocol` 时仍同时部署 Reality 和 Hysteria2。
 
 ## 支持环境
 
@@ -41,7 +42,7 @@ ACME HTTP-01、ECH、HTTPS 伪装目标、Salamander 备用服务和 UDP 端口�
 ```bash
 curl -fL --proto '=https' --tlsv1.2 \
   -o install.sh \
-  https://raw.githubusercontent.com/topxiao/node-installer/main/install.sh
+  https://raw.githubusercontent.com/topxiao/node-installer/v0.3.0/install.sh
 chmod +x install.sh
 bash install.sh install
 ```
@@ -50,12 +51,12 @@ bash install.sh install
 
 ```bash
 curl -fsSL \
-  https://raw.githubusercontent.com/topxiao/node-installer/main/install.sh |
+  https://raw.githubusercontent.com/topxiao/node-installer/v0.3.0/install.sh |
   bash -s -- install
 ```
 
-当前开发版示例使用 `main`。正式发布后，应把 URL 中的 `main` 替换为已经
-创建并推送的版本 tag（例如 `v0.2.0`），再核对发布页提供的 SHA-256。
+示例固定使用 `v0.3.0` tag，避免 `main` 后续变化影响已复制的安装命令。
+执行前建议核对发布页提供的 SHA-256。
 
 ## 安装选项
 

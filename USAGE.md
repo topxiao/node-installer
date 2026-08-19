@@ -1,6 +1,6 @@
 # Xiao Node Installer 单文件版使用手册
 
-本文适用于 Xiao Node Installer `v0.2.0`。
+本文适用于 Xiao Node Installer `v0.3.0`。
 
 生产环境只需要一个文件：
 
@@ -188,13 +188,12 @@ unit，并重新启动原服务。二进制可能已经升级到新固定版本�
 
 ```bash
 curl -fsSL \
-  'https://raw.githubusercontent.com/topxiao/node-installer/main/install.sh' |
+  'https://raw.githubusercontent.com/topxiao/node-installer/v0.3.0/install.sh' |
   bash -s -- install
 ```
 
-当前开发版 URL 使用 `main`。正式发布后，把 `main` 替换为已经推送的
-`v0.2.0` tag。不要引用不存在的 tag；更稳妥的方式是先下载、核对发布哈希，
-再本地执行。
+示例固定使用已经发布的 `v0.3.0` tag。不要引用不存在的 tag；更稳妥的方式
+是先下载、核对发布哈希，再本地执行。
 
 ## 6. 安装参数
 

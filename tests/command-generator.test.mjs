@@ -12,15 +12,38 @@ test("quotes apostrophes safely for POSIX shell", () => {
   assert.equal(generator.shellQuote("node'one"), "'node'\\''one'");
 });
 
-test("generates a stable all-protocol command", () => {
+test("defaults to the first release that supports protocol selection", () => {
+  const result = generator.generateCommand({
+    protocol: "all",
+    certMode: "self-signed",
+  });
+
+  assert.deepEqual(Array.from(result.errors), []);
+  assert.equal(result.config.version, "v0.3.0");
+  assert.match(result.command, /node-installer\/v0\.3\.0\/install\.sh/);
+  assert.match(result.command, /--protocol 'all'/);
+});
+
+test("rejects the legacy release that cannot parse protocol selection", () => {
   const result = generator.generateCommand({
     version: "v0.2.0",
     protocol: "all",
     certMode: "self-signed",
   });
 
+  assert.equal(result.command, "");
+  assert.match(result.errors.join(" "), /脚本版本无效/);
+});
+
+test("generates a stable all-protocol command", () => {
+  const result = generator.generateCommand({
+    version: "v0.3.0",
+    protocol: "all",
+    certMode: "self-signed",
+  });
+
   assert.deepEqual(Array.from(result.errors), []);
-  assert.match(result.command, /topxiao\/node-installer\/v0\.2\.0\/install\.sh/);
+  assert.match(result.command, /topxiao\/node-installer\/v0\.3\.0\/install\.sh/);
   assert.match(result.command, /--protocol 'all'/);
   assert.match(result.command, /--hysteria-cert-mode 'self-signed'/);
   assert.match(result.command, /sudo bash -s -- install/);
@@ -28,7 +51,7 @@ test("generates a stable all-protocol command", () => {
 
 test("omits hidden protocol options", () => {
   const result = generator.generateCommand({
-    version: "v0.2.0",
+    version: "v0.3.0",
     protocol: "reality",
     certMode: "self-signed",
     hysteriaDomain: "ignored.example.com",
@@ -41,7 +64,7 @@ test("omits hidden protocol options", () => {
 
 test("preserves but ignores values from the inactive protocol", () => {
   const result = generator.generateCommand({
-    version: "v0.2.0",
+    version: "v0.3.0",
     protocol: "reality",
     certMode: "acme-http",
     hysteriaDomain: "node.example.com",
@@ -56,7 +79,7 @@ test("preserves but ignores values from the inactive protocol", () => {
 
 test("requires paired Reality target and SNI", () => {
   const result = generator.generateCommand({
-    version: "v0.2.0",
+    version: "v0.3.0",
     protocol: "reality",
     realityTarget: "www.example.com:443",
   });
@@ -67,7 +90,7 @@ test("requires paired Reality target and SNI", () => {
 
 test("requires domain and email for ACME", () => {
   const result = generator.generateCommand({
-    version: "v0.2.0",
+    version: "v0.3.0",
     protocol: "hysteria2",
     certMode: "acme-http",
   });
@@ -79,7 +102,7 @@ test("requires domain and email for ACME", () => {
 
 test("rejects ECH with self-signed certificates", () => {
   const result = generator.generateCommand({
-    version: "v0.2.0",
+    version: "v0.3.0",
     protocol: "hysteria2",
     certMode: "self-signed",
     echMode: "enable",
@@ -92,7 +115,7 @@ test("rejects ECH with self-signed certificates", () => {
 
 test("generates fallback and hop parameters", () => {
   const result = generator.generateCommand({
-    version: "v0.2.0",
+    version: "v0.3.0",
     protocol: "hysteria2",
     certMode: "self-signed",
     fallbackMode: "enable",
@@ -108,7 +131,7 @@ test("generates fallback and hop parameters", () => {
 
 test("rejects oversized hop ranges", () => {
   const result = generator.generateCommand({
-    version: "v0.2.0",
+    version: "v0.3.0",
     protocol: "hysteria2",
     certMode: "self-signed",
     fallbackMode: "enable",
