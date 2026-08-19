@@ -263,8 +263,9 @@ bash ./install.sh install \
 - ALPN 协商结果为 `h2`。
 - 目标证书 SAN 覆盖对应 SNI。
 
-默认候选不包含 `www.cloudflare.com`。已有 Reality 节点会继续使用
-`state.json` 中记录的目标，`repair` 不会自动轮换。
+默认目标为 `www.cloudflare.com:443`。已有 Reality 节点会继续使用
+`state.json` 中记录的目标，`repair` 不会自动轮换。可以通过环境变量
+`REALITY_TARGET_CANDIDATES` 覆盖默认目标；多个目标使用空格分隔，并按顺序探测。
 
 自定义示例：
 

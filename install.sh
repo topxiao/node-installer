@@ -44,7 +44,7 @@ SING_BOX_ECH_VERSION="${SING_BOX_ECH_VERSION:-1.13.12}"
 SING_BOX_ECH_AMD64_SHA256="1540533adb3df24f5ad5f14b5c7ca3dbc2401b10a1c1eb278fcadcada47ec6c4"
 SING_BOX_ECH_ARM64_SHA256="1ffa3b48ad6fa98f9fd810482e39bdd5b6157782ef11ce37d67bdcfd9338547a"
 
-REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-dl.google.com:443 addons.mozilla.org:443 azure.microsoft.com:443 www.microsoft.com:443 www.icloud.com:443 www.oracle.com:443 www.amazon.com:443 www.amd.com:443 www.intel.com:443 www.nvidia.com:443 www.apple.com:443}"
+REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-www.cloudflare.com:443}"
 REALITY_FINGERPRINT="chrome"
 HYSTERIA_DEFAULT_SNI="xiao.local"
 HYSTERIA_DEFAULT_MASQUERADE_URL="https://www.cloudflare.com/"
@@ -1060,7 +1060,7 @@ SING_BOX_ECH_VERSION="${SING_BOX_ECH_VERSION:-1.13.12}"
 SING_BOX_ECH_AMD64_SHA256="1540533adb3df24f5ad5f14b5c7ca3dbc2401b10a1c1eb278fcadcada47ec6c4"
 SING_BOX_ECH_ARM64_SHA256="1ffa3b48ad6fa98f9fd810482e39bdd5b6157782ef11ce37d67bdcfd9338547a"
 
-REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-dl.google.com:443 addons.mozilla.org:443 azure.microsoft.com:443 www.microsoft.com:443 www.icloud.com:443 www.oracle.com:443 www.amazon.com:443 www.amd.com:443 www.intel.com:443 www.nvidia.com:443 www.apple.com:443}"
+REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-www.cloudflare.com:443}"
 REALITY_FINGERPRINT="chrome"
 HYSTERIA_DEFAULT_SNI="xiao.local"
 HYSTERIA_DEFAULT_MASQUERADE_URL="https://www.cloudflare.com/"
@@ -1564,9 +1564,6 @@ xiao_configure_xray() {
   fi
 
   xiao_reality_probe_target "$target" "$sni"
-  if [[ "${target,,}" == "www.cloudflare.com:443" ]]; then
-    xiao_warn "Reality target $target 位于 Cloudflare CDN 后方，存在被扫描后转发无效流量的风险；建议显式更换。"
-  fi
   xiao_xray_render_config "$uuid" "$private_key" "$short_id" "$port" "$target" "$sni" > "$XIAO_XRAY_CONFIG_DIR/config.json"
   jq empty "$XIAO_XRAY_CONFIG_DIR/config.json"
   xiao_apply_xray_permissions

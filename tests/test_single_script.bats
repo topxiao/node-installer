@@ -97,18 +97,11 @@ setup() {
   grep -Fq -- '-tls1_3 -alpn h2' <<<"$probe_body"
   grep -Fq "ALPN protocol: h2" <<<"$probe_body"
   grep -Fq 'REALITY_TARGET_CANDIDATES=' "$SCRIPT"
-  for candidate in \
-    dl.google.com addons.mozilla.org azure.microsoft.com www.microsoft.com \
-    www.icloud.com www.oracle.com www.amazon.com www.amd.com \
-    www.intel.com www.nvidia.com www.apple.com; do
-    grep -Fq "$candidate:443" "$SCRIPT"
-  done
+  [ "$(grep -Fc 'REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-www.cloudflare.com:443}"' "$SCRIPT")" -eq 2 ]
   run grep -Fq 'REALITY_DEFAULT_TARGET=' "$SCRIPT"
   [ "$status" -ne 0 ]
   run grep -Fq 'REALITY_DEFAULT_SNI=' "$SCRIPT"
   [ "$status" -ne 0 ]
-  candidate_line="$(grep -m1 '^REALITY_TARGET_CANDIDATES=' "$SCRIPT")"
-  [[ "$candidate_line" != *"www.cloudflare.com"* ]]
 }
 
 @test "install command does not remove its managed install script" {
