@@ -43,8 +43,7 @@ SING_BOX_ECH_VERSION="${SING_BOX_ECH_VERSION:-1.13.12}"
 SING_BOX_ECH_AMD64_SHA256="1540533adb3df24f5ad5f14b5c7ca3dbc2401b10a1c1eb278fcadcada47ec6c4"
 SING_BOX_ECH_ARM64_SHA256="1ffa3b48ad6fa98f9fd810482e39bdd5b6157782ef11ce37d67bdcfd9338547a"
 
-REALITY_DEFAULT_SNI="www.cloudflare.com"
-REALITY_DEFAULT_TARGET="www.cloudflare.com:443"
+REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-dl.google.com:443 addons.mozilla.org:443 azure.microsoft.com:443 www.microsoft.com:443 www.icloud.com:443 www.oracle.com:443 www.amazon.com:443 www.amd.com:443 www.intel.com:443 www.nvidia.com:443 www.apple.com:443}"
 REALITY_FINGERPRINT="chrome"
 HYSTERIA_DEFAULT_SNI="xiao.local"
 HYSTERIA_DEFAULT_MASQUERADE_URL="https://www.cloudflare.com/"
@@ -1009,8 +1008,7 @@ SING_BOX_ECH_VERSION="${SING_BOX_ECH_VERSION:-1.13.12}"
 SING_BOX_ECH_AMD64_SHA256="1540533adb3df24f5ad5f14b5c7ca3dbc2401b10a1c1eb278fcadcada47ec6c4"
 SING_BOX_ECH_ARM64_SHA256="1ffa3b48ad6fa98f9fd810482e39bdd5b6157782ef11ce37d67bdcfd9338547a"
 
-REALITY_DEFAULT_SNI="www.cloudflare.com"
-REALITY_DEFAULT_TARGET="www.cloudflare.com:443"
+REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-dl.google.com:443 addons.mozilla.org:443 azure.microsoft.com:443 www.microsoft.com:443 www.icloud.com:443 www.oracle.com:443 www.amazon.com:443 www.amd.com:443 www.intel.com:443 www.nvidia.com:443 www.apple.com:443}"
 REALITY_FINGERPRINT="chrome"
 HYSTERIA_DEFAULT_SNI="xiao.local"
 HYSTERIA_DEFAULT_MASQUERADE_URL="https://www.cloudflare.com/"
@@ -1396,11 +1394,13 @@ xiao_validate_reality_sni() {
 }
 
 xiao_reality_probe_target() {
-  local target="$1" sni="$2" target_host target_port connect_host server_host cert_file
+  local target="$1" sni="$2" mode="${3:-required}"
+  local target_host target_port connect_host server_host cert_file probe_file probe_timeout
   read -r target_host target_port < <(xiao_parse_reality_target "$target")
   xiao_validate_reality_sni "$sni"
   server_host="$(xiao_state_get '.server_host')"
   if [[ -n "$server_host" && "$(xiao_normalize_server_host "$server_host")" == "$target_host" ]]; then
+    [[ "$mode" == "candidate" ]] && return 1
     xiao_die "Reality target 不得指向 VPS 自身：$target"
   fi
   if command -v getent >/dev/null 2>&1 && [[ -n "$server_host" ]] &&
@@ -1409,22 +1409,54 @@ xiao_reality_probe_target() {
       getent ahosts "$target_host" 2>/dev/null || true
       getent ahostsv6 "$target_host" 2>/dev/null || true
     } | awk '{print $1}' | grep -Fixq "$server_host"; then
+      [[ "$mode" == "candidate" ]] && return 1
       xiao_die "Reality target 解析到 VPS 自身地址：$target"
     fi
   fi
   connect_host="$target_host"
   [[ "$target_host" != *:* ]] || connect_host="[$target_host]"
   cert_file="$(mktemp)"
-  if ! timeout 15 openssl s_client -connect "$connect_host:$target_port" -servername "$sni" -showcerts </dev/null 2>/dev/null |
+  probe_file="$(mktemp)"
+  probe_timeout=15
+  [[ "$mode" != "candidate" ]] || probe_timeout=6
+  if [[ "$mode" == "candidate" ]]; then
+    if ! timeout "$probe_timeout" openssl s_client -connect "$connect_host:$target_port" -servername "$sni" -tls1_3 -alpn h2 -showcerts </dev/null 2>/dev/null |
+      tee "$probe_file" | openssl x509 -outform PEM > "$cert_file"; then
+      rm -f "$cert_file" "$probe_file"
+      return 1
+    fi
+    if ! grep -Fq 'ALPN protocol: h2' "$probe_file"; then
+      rm -f "$cert_file" "$probe_file"
+      return 1
+    fi
+  elif ! timeout "$probe_timeout" openssl s_client -connect "$connect_host:$target_port" -servername "$sni" -showcerts </dev/null 2>/dev/null |
     openssl x509 -outform PEM > "$cert_file"; then
-    rm -f "$cert_file"
+    rm -f "$cert_file" "$probe_file"
     xiao_die "Reality target TCP/TLS 探测失败：$target（SNI: $sni）。"
   fi
   if ! openssl x509 -in "$cert_file" -noout -checkhost "$sni" >/dev/null 2>&1; then
-    rm -f "$cert_file"
+    rm -f "$cert_file" "$probe_file"
+    [[ "$mode" == "candidate" ]] && return 1
     xiao_die "Reality SNI 不在 target 返回证书的 SAN 中：$sni"
   fi
-  rm -f "$cert_file"
+  rm -f "$cert_file" "$probe_file"
+}
+
+xiao_select_reality_target() {
+  local candidate candidate_sni
+  local -a candidates=()
+  read -r -a candidates <<< "$REALITY_TARGET_CANDIDATES"
+  for candidate in "${candidates[@]}"; do
+    candidate_sni="${candidate%:*}"
+    xiao_info "自动探测 Reality target：$candidate"
+    if xiao_reality_probe_target "$candidate" "$candidate_sni" candidate; then
+      XIAO_SELECTED_REALITY_TARGET="$candidate"
+      XIAO_SELECTED_REALITY_SNI="$candidate_sni"
+      xiao_info "已选择 Reality target：$candidate"
+      return 0
+    fi
+  done
+  xiao_die "没有候选 Reality target 通过 TLS 1.3、H2 和证书校验；请使用 --reality-target/--reality-sni 显式指定。"
 }
 
 xiao_xray_render_config() {
@@ -1460,13 +1492,18 @@ xiao_configure_xray() {
   port="$(xiao_state_get '.reality.port')"
   [[ -n "$port" ]] || port="$(xiao_choose_port "Reality" tcp)"
   target="${requested_target:-$(xiao_state_get '.reality.target')}"
-  target="${target:-$REALITY_DEFAULT_TARGET}"
   sni="${requested_sni:-$(xiao_state_get '.reality.sni')}"
-  sni="${sni:-$REALITY_DEFAULT_SNI}"
+  if [[ -z "$target" && -z "$sni" ]]; then
+    xiao_select_reality_target
+    target="$XIAO_SELECTED_REALITY_TARGET"
+    sni="$XIAO_SELECTED_REALITY_SNI"
+  elif [[ -z "$target" || -z "$sni" ]]; then
+    xiao_die "Reality target 和 SNI 必须同时提供；请同时设置 --reality-target 与 --reality-sni。"
+  fi
 
   xiao_reality_probe_target "$target" "$sni"
-  if [[ "$target" == "$REALITY_DEFAULT_TARGET" ]]; then
-    xiao_warn "Reality 使用默认 target $target。该站点位于 CDN 后方，存在被扫描后转发无效流量的风险；可用 --reality-target/--reality-sni 覆盖。"
+  if [[ "${target,,}" == "www.cloudflare.com:443" ]]; then
+    xiao_warn "Reality target $target 位于 Cloudflare CDN 后方，存在被扫描后转发无效流量的风险；建议显式更换。"
   fi
   xiao_xray_render_config "$uuid" "$private_key" "$short_id" "$port" "$target" "$sni" > "$XIAO_XRAY_CONFIG_DIR/config.json"
   jq empty "$XIAO_XRAY_CONFIG_DIR/config.json"
@@ -2179,7 +2216,7 @@ xiao_prepare_output_state() {
   local target cert fingerprint spki cert_mode
   target="$(xiao_state_get '.reality.target')"
   [[ -n "$target" ]] || target="$(xiao_state_get '.reality.dest')"
-  target="${target:-$REALITY_DEFAULT_TARGET}"
+  [[ -n "$target" ]] || xiao_die "state.json 缺少 Reality target，无法生成客户端输出；请运行 repair。"
   xiao_state_set_string '.reality.target' "$target"
   if [[ -z "$(xiao_state_get '.reality.fingerprint')" ]]; then
     # shellcheck disable=SC2153

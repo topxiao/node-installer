@@ -70,6 +70,10 @@ curl -fsSL \
 --no-firewall
 ```
 
+未提供 `--reality-target` 和 `--reality-sni` 时，新安装会按固定顺序探测内置候选目标，要求 TLS 1.3、ALPN `h2` 和证书 SAN 校验全部通过。已有节点继续使用 `state.json` 中记录的 Reality target，不会在 `repair` 时自动轮换。
+
+默认候选池依次包含 Google 下载、Mozilla Add-ons、Microsoft Azure/Microsoft、iCloud、Oracle、Amazon、AMD、Intel、NVIDIA 和 Apple。脚本不按握手延迟排序；也可通过环境变量 `REALITY_TARGET_CANDIDATES` 提供以空格分隔的 `HOST:PORT` 列表进行覆盖。
+
 支持的客户端输出：
 
 ```text

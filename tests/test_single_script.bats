@@ -40,7 +40,7 @@ setup() {
     printf "%s\n" "$count"
   ' _ "$SCRIPT"
   [ "$status" -eq 0 ]
-  [ "$output" -eq 163 ]
+  [ "$output" -eq 164 ]
 }
 
 @test "managed runtime is self-contained and executable" {
@@ -69,7 +69,42 @@ setup() {
       wc -l
   ' _ "$SCRIPT" "$runtime"
   [ "$status" -eq 0 ]
-  [ "$output" -eq 163 ]
+  [ "$output" -eq 164 ]
+}
+
+@test "Reality target candidates are probed in deterministic order" {
+  run bash -c '
+    source "$1"
+    REALITY_TARGET_CANDIDATES="first.example:443 second.example:443 third.example:443"
+    xiao_reality_probe_target() {
+      printf "probe:%s:%s:%s\n" "$1" "$2" "$3"
+      [[ "$1" == "second.example:443" ]]
+    }
+    xiao_select_reality_target
+    printf "selected:%s:%s\n" "$XIAO_SELECTED_REALITY_TARGET" "$XIAO_SELECTED_REALITY_SNI"
+  ' _ "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"probe:first.example:443:first.example:candidate"* ]]
+  [[ "$output" == *"probe:second.example:443:second.example:candidate"* ]]
+  [[ "$output" != *"probe:third.example:443"* ]]
+  [[ "$output" == *"selected:second.example:443:second.example"* ]]
+}
+
+@test "Reality automatic candidates require TLS 1.3 and H2" {
+  probe_body="$(sed -n '/^xiao_reality_probe_target()/,/^}/p' "$SCRIPT")"
+  grep -Fq -- '-tls1_3 -alpn h2' <<<"$probe_body"
+  grep -Fq "ALPN protocol: h2" <<<"$probe_body"
+  grep -Fq 'REALITY_TARGET_CANDIDATES=' "$SCRIPT"
+  for candidate in \
+    dl.google.com addons.mozilla.org azure.microsoft.com www.microsoft.com \
+    www.icloud.com www.oracle.com www.amazon.com www.amd.com \
+    www.intel.com www.nvidia.com www.apple.com; do
+    grep -Fq "$candidate:443" "$SCRIPT"
+  done
+  ! grep -Fq 'REALITY_DEFAULT_TARGET=' "$SCRIPT"
+  ! grep -Fq 'REALITY_DEFAULT_SNI=' "$SCRIPT"
+  candidate_line="$(grep -m1 '^REALITY_TARGET_CANDIDATES=' "$SCRIPT")"
+  [[ "$candidate_line" != *"www.cloudflare.com"* ]]
 }
 
 @test "install command does not remove its managed install script" {

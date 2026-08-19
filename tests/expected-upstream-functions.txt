@@ -107,6 +107,7 @@ xiao_restore_backups
 xiao_restore_reconfigure_snapshot
 xiao_rollback_if_force
 xiao_server_host
+xiao_select_reality_target
 xiao_service_diagnostics
 xiao_service_enable_start
 xiao_service_exists
