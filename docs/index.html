@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="配置 Xiao Node Installer 参数并生成可复制的安装命令。">
+    <meta name="theme-color" content="#17364a">
+    <title>Xiao 安装命令生成器</title>
+    <link rel="stylesheet" href="./assets/styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#config-form">跳到参数配置</a>
+
+    <header class="site-header">
+      <a class="brand" href="./" aria-label="Xiao 命令生成器首页">
+        <span class="brand-mark" aria-hidden="true">X</span>
+        <span>
+          <strong>Xiao</strong>
+          <small>command composer</small>
+        </span>
+      </a>
+      <a class="repo-link" href="https://github.com/topxiao/node-installer">查看源码 <span aria-hidden="true">↗</span></a>
+    </header>
+
+    <main>
+<!--      <section class="intro" aria-labelledby="page-title">-->
+<!--        <p class="eyebrow">Ubuntu / Debian · root 权限</p>-->
+<!--        <h1 id="page-title">把安装参数整理成<br><span>一条可靠的命令。</span></h1>-->
+<!--        <p class="intro-copy">选择协议和可选能力，右侧会实时生成命令。所有处理都在浏览器本地完成，不会上传配置。</p>-->
+<!--      </section>-->
+
+      <div class="workspace">
+        <form id="config-form" class="config-panel" novalidate>
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">CONFIG</p>
+              <h2>安装参数</h2>
+            </div>
+            <button class="text-button" type="reset">恢复默认</button>
+          </div>
+
+          <section class="form-section" aria-labelledby="base-title">
+            <div class="section-heading">
+              <span class="section-index">01</span>
+              <div>
+                <h3 id="base-title">基础设置</h3>
+                <p>决定安装来源、协议和客户端输出。</p>
+              </div>
+            </div>
+
+            <div class="field-grid">
+              <label class="field">
+                <span>脚本版本</span>
+                <select name="version">
+                  <option value="v0.2.0">v0.2.0（稳定版）</option>
+                  <option value="main">main（开发版）</option>
+                </select>
+                <small>稳定版锁定行为；main 会随仓库更新。</small>
+              </label>
+
+              <fieldset class="field field-wide segmented-field">
+                <legend>安装协议</legend>
+                <div class="segmented-control">
+                  <label><input type="radio" name="protocol" value="all" checked><span>全部</span></label>
+                  <label><input type="radio" name="protocol" value="reality"><span>Reality</span></label>
+                  <label><input type="radio" name="protocol" value="hysteria2"><span>Hysteria2</span></label>
+                </div>
+              </fieldset>
+
+              <label class="field">
+                <span>服务器地址 <em>可选</em></span>
+                <input name="serverHost" type="text" inputmode="url" placeholder="node.example.com" autocomplete="off">
+                <small>写入客户端配置的 IPv4、IPv6 或域名。</small>
+              </label>
+
+              <label class="field">
+                <span>展示客户端</span>
+                <select name="client">
+                  <option value="">自动（非交互默认 Shadowrocket）</option>
+                  <option value="shadowrocket">Shadowrocket</option>
+                  <option value="v2rayn">v2rayN</option>
+                  <option value="v2rayng">v2rayNG</option>
+                  <option value="mihomo">Mihomo</option>
+                  <option value="sing-box">sing-box</option>
+                  <option value="all">全部</option>
+                  <option value="skip">不在终端展示</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          <section class="form-section protocol-section" data-protocol-section="reality" aria-labelledby="reality-title">
+            <div class="section-heading">
+              <span class="section-index">02</span>
+              <div>
+                <h3 id="reality-title">Reality</h3>
+                <p>留空时由安装器自动探测合适目标。</p>
+              </div>
+            </div>
+            <div class="field-grid">
+              <label class="field">
+                <span>Reality target <em>成对填写</em></span>
+                <input name="realityTarget" type="text" placeholder="www.example.com:443" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Reality SNI <em>成对填写</em></span>
+                <input name="realitySni" type="text" placeholder="www.example.com" autocomplete="off">
+              </label>
+            </div>
+          </section>
+
+          <section class="form-section protocol-section" data-protocol-section="hysteria2" aria-labelledby="hysteria-title">
+            <div class="section-heading">
+              <span class="section-index">03</span>
+              <div>
+                <h3 id="hysteria-title">Hysteria2 主链路</h3>
+                <p>配置证书、服务端口和 HTTPS 伪装。</p>
+              </div>
+            </div>
+            <div class="field-grid">
+              <label class="field">
+                <span>域名 <em>公共证书时必填</em></span>
+                <input name="hysteriaDomain" type="text" placeholder="node.example.com" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>UDP 端口 <em>可选</em></span>
+                <input name="hysteriaPort" type="number" inputmode="numeric" min="1" max="65535" placeholder="443">
+              </label>
+              <label class="field">
+                <span>证书模式</span>
+                <select name="certMode">
+                  <option value="self-signed">自签名（默认）</option>
+                  <option value="acme-http">ACME HTTP-01</option>
+                  <option value="custom">已有证书</option>
+                </select>
+              </label>
+              <label class="field conditional-field" data-cert-field="acme-http">
+                <span>ACME 邮箱 <em>必填</em></span>
+                <input name="acmeEmail" type="email" placeholder="admin@example.com" autocomplete="email">
+              </label>
+              <label class="field conditional-field" data-cert-field="custom">
+                <span>证书路径 <em>必填</em></span>
+                <input name="certPath" type="text" placeholder="/root/certs/fullchain.pem" autocomplete="off">
+              </label>
+              <label class="field conditional-field" data-cert-field="custom">
+                <span>私钥路径 <em>必填</em></span>
+                <input name="keyPath" type="text" placeholder="/root/certs/privkey.pem" autocomplete="off">
+              </label>
+              <label class="field field-wide">
+                <span>HTTPS 伪装目标 <em>可选</em></span>
+                <input name="masqueradeUrl" type="url" placeholder="https://www.cloudflare.com/" autocomplete="off">
+              </label>
+            </div>
+          </section>
+
+          <details class="advanced-section protocol-section" data-protocol-section="hysteria2">
+            <summary>
+              <span><strong>高级网络选项</strong><small>ECH、备用服务与端口跳跃</small></span>
+              <span class="summary-action" aria-hidden="true">展开</span>
+            </summary>
+            <div class="advanced-body">
+              <div class="field-grid">
+                <label class="field">
+                  <span>ECH 状态</span>
+                  <select name="echMode">
+                    <option value="preserve">保持默认或现状</option>
+                    <option value="enable">启用 ECH</option>
+                    <option value="disable">明确关闭 ECH</option>
+                  </select>
+                </label>
+                <label class="field conditional-field" data-ech-field="enable">
+                  <span>ECH public name <em>必填</em></span>
+                  <input name="echPublicName" type="text" placeholder="cloudflare-ech.com" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span>Salamander 备用服务</span>
+                  <select name="fallbackMode">
+                    <option value="preserve">保持默认或现状</option>
+                    <option value="enable">启用备用服务</option>
+                    <option value="disable">明确关闭备用服务</option>
+                  </select>
+                </label>
+                <label class="field conditional-field" data-fallback-field="enable">
+                  <span>备用 UDP 端口 <em>可选</em></span>
+                  <input name="fallbackPort" type="number" inputmode="numeric" min="1" max="65535" placeholder="8443">
+                </label>
+                <label class="field conditional-field" data-fallback-field="enable">
+                  <span>跳跃端口范围 <em>可选</em></span>
+                  <input name="hopPorts" type="text" inputmode="numeric" placeholder="20000-20100" autocomplete="off">
+                  <small>最多连续 1000 个 UDP 端口。</small>
+                </label>
+                <label class="check-field conditional-field" data-fallback-field="enable">
+                  <input name="disableHop" type="checkbox">
+                  <span><strong>明确关闭端口跳跃</strong><small>用于重新配置时保留备用服务。</small></span>
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <section class="form-section" aria-labelledby="system-title">
+            <div class="section-heading">
+              <span class="section-index">04</span>
+              <div>
+                <h3 id="system-title">系统行为</h3>
+                <p>控制防火墙处理和冲突替换。</p>
+              </div>
+            </div>
+            <div class="field-grid">
+              <label class="field">
+                <span>主机防火墙</span>
+                <select name="firewall">
+                  <option value="">脚本默认行为</option>
+                  <option value="manage">明确自动管理</option>
+                  <option value="none">不修改防火墙</option>
+                </select>
+              </label>
+              <label class="check-field warning-check">
+                <input name="forceReplace" type="checkbox">
+                <span><strong>处理已有服务冲突</strong><small>生成 <code>--force-replace</code>，仅在理解备份和替换行为后启用。</small></span>
+              </label>
+            </div>
+          </section>
+        </form>
+
+        <aside class="command-panel" aria-labelledby="command-title">
+          <div class="command-status">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-text">命令已就绪</span>
+            <span class="version-badge" id="version-badge">v0.2.0</span>
+          </div>
+          <div class="command-heading">
+            <div>
+              <p class="panel-kicker">OUTPUT</p>
+              <h2 id="command-title">安装命令</h2>
+            </div>
+            <button id="copy-button" class="copy-button" type="button">
+              <span aria-hidden="true">⧉</span> 复制命令
+            </button>
+          </div>
+          <div class="terminal" role="region" aria-label="生成的 Shell 命令" tabindex="0">
+            <div class="terminal-rail" aria-hidden="true"><span></span><span></span><span></span></div>
+            <pre><code id="command-output"></code></pre>
+          </div>
+          <div id="validation-summary" class="validation-summary" aria-live="polite"></div>
+          <div class="run-note">
+            <span aria-hidden="true">⌁</span>
+            <p><strong>在 VPS 终端中运行</strong>命令使用 <code>sudo</code> 获取 root 权限，并从 GitHub 下载固定版本脚本。</p>
+          </div>
+          <p class="privacy-note">页面不执行命令，不保存参数，也不发送任何表单数据。</p>
+        </aside>
+      </div>
+    </main>
+
+    <footer>
+      <span>Xiao Node Installer</span>
+      <span>Static by design · GitHub Pages ready</span>
+    </footer>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="./assets/command-generator.js"></script>
+    <script src="./assets/app.js"></script>
+  </body>
+</html>

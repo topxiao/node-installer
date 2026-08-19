@@ -7,6 +7,19 @@ Xiao Node Installer `v0.2.0` 是一个可读、独立的 Bash 单文件安装器
 完整安装、验证、客户端导入、维护、排障和卸载说明见
 [USAGE.md](USAGE.md)。
 
+## 网页命令生成器
+
+仓库的 [`docs/`](docs/) 目录提供无需后端和构建步骤的静态参数配置页。网页会在
+浏览器本地校验参数、生成经过 Shell 转义的安装命令，并支持一键复制；表单数据
+不会上传或保存。
+
+启用 GitHub Pages 时，在仓库 `Settings → Pages` 中选择 `Deploy from a branch`，
+发布源设置为 `main` 分支的 `/docs` 目录。站点地址为：
+
+```text
+https://topxiao.github.io/node-installer/
+```
+
 Xray 与 Hysteria2 二进制仍按上游设计从各自官方固定 release 下载，
 并在安装前验证官方校验文件。
 
