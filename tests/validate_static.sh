@@ -16,7 +16,7 @@ fi
 
 actual_functions="$(
   sed -nE 's/^(xiao_[A-Za-z0-9_]+)\(\).*/\1/p' "$SCRIPT" |
-    grep -vE '^xiao_(cleanup_failed_install|emit_runtime_script|require_existing_state|require_repairable_state)$' |
+    grep -vE '^xiao_(bbr_available|cleanup_failed_install|emit_runtime_script|enable_bbr|require_existing_state|require_repairable_state|require_sysctl_scope|restore_bbr|sysctl_set|validate_bbr)$' |
     LC_ALL=C sort -u
 )"
 expected_functions="$(LC_ALL=C sort -u "$EXPECTED_FUNCTIONS")"

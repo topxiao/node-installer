@@ -27,6 +27,7 @@ XIAO_HYSTERIA_LOG_DIR="$XIAO_LOG_DIR/hysteria2"
 XIAO_BACKUP_DIR="$XIAO_ROOT/backup"
 XIAO_STATE_FILE="$XIAO_ROOT/state.json"
 XIAO_COMMAND="/usr/local/bin/xiao"
+XIAO_SYSCTL_CONFIG="${XIAO_SYSCTL_CONFIG:-/etc/sysctl.d/99-xiao-bbr.conf}"
 
 XIAO_XRAY_SERVICE="xiao-xray.service"
 XIAO_HYSTERIA_SERVICE="xiao-hysteria2.service"
@@ -139,8 +140,8 @@ xiao_pkg_install() {
 }
 
 xiao_install_dependencies() {
-  xiao_info "安装最小依赖：ca-certificates curl openssl jq iproute2 tar unzip util-linux"
-  xiao_pkg_install ca-certificates curl openssl jq iproute2 tar unzip util-linux
+  xiao_info "安装最小依赖：ca-certificates curl openssl jq iproute2 kmod tar unzip util-linux"
+  xiao_pkg_install ca-certificates curl openssl jq iproute2 kmod tar unzip util-linux
   if apt-get install -y --no-install-recommends qrencode; then
     xiao_info "已安装可选依赖 qrencode，将生成独立二维码。"
   else
@@ -183,6 +184,8 @@ xiao_state_migrate() {
     (if (.hysteria2 | has("enabled")) then . else .hysteria2.enabled = ((.hysteria2.password // "") | length > 0) end) |
     .firewall.created_rules //= [] |
     .firewall.hop //= {owned:false, range:"", target_port:0} |
+    .network //= {} |
+    .network.bbr //= {owned:false, previous_congestion_control:"", previous_default_qdisc:""} |
     .hysteria2.cert_mode //= "self-signed" |
     .hysteria2.masquerade_url //= $masquerade |
     .hysteria2.acme //= {email:""} |
@@ -206,7 +209,7 @@ xiao_state_init() {
     jq -n \
       --arg version "$XIAO_VERSION" \
       --arg root "$XIAO_ROOT" \
-      '{version:$version, root:$root, created_at:now|todate, server_host:"", force_replace:false, firewall:{mode:"auto",detected:"unknown",created_rules:[]}, binaries:{}, services:{}, users:{created:[]}, reality:{enabled:false}, hysteria2:{enabled:false}, backups:[]}' \
+      '{version:$version, root:$root, created_at:now|todate, server_host:"", force_replace:false, firewall:{mode:"auto",detected:"unknown",created_rules:[]}, network:{bbr:{owned:false,previous_congestion_control:"",previous_default_qdisc:""}}, binaries:{}, services:{}, users:{created:[]}, reality:{enabled:false}, hysteria2:{enabled:false}, backups:[]}' \
       > "$XIAO_STATE_FILE"
   fi
   xiao_state_migrate
@@ -321,6 +324,86 @@ xiao_state_append_json() {
   jq --argjson item "$json" "$filter += [\$item]" "$XIAO_STATE_FILE" > "$tmp"
   install -m 0600 "$tmp" "$XIAO_STATE_FILE"
   rm -f "$tmp"
+}
+
+# --- downstream: reversible network tuning ---
+xiao_require_sysctl_scope() {
+  [[ "$XIAO_SYSCTL_CONFIG" == "/etc/sysctl.d/99-xiao-bbr.conf" ]] ||
+    xiao_die "拒绝修改非标准 sysctl 配置路径：$XIAO_SYSCTL_CONFIG"
+  [[ ! -L "$XIAO_SYSCTL_CONFIG" ]] ||
+    xiao_die "检测到 sysctl 配置路径是符号链接，拒绝修改：$XIAO_SYSCTL_CONFIG"
+}
+
+xiao_sysctl_set() {
+  local key="$1" value="$2"
+  case "$key" in
+    net.core.default_qdisc|net.ipv4.tcp_congestion_control) ;;
+    *) xiao_die "拒绝修改未授权的 sysctl：$key" ;;
+  esac
+  [[ "$value" =~ ^[A-Za-z0-9_-]+$ ]] || xiao_die "sysctl 值格式无效：$key"
+  sysctl -q "$key=$value"
+}
+
+xiao_bbr_available() {
+  grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control
+}
+
+xiao_enable_bbr() {
+  local owned previous_cc previous_qdisc tmp
+  xiao_require_sysctl_scope
+  owned="$(xiao_state_get '.network.bbr.owned')"
+
+  if [[ "$owned" != "true" ]]; then
+    [[ ! -e "$XIAO_SYSCTL_CONFIG" ]] ||
+      xiao_die "检测到未由 Xiao 管理的 $XIAO_SYSCTL_CONFIG，拒绝覆盖。"
+    previous_cc="$(sysctl -n net.ipv4.tcp_congestion_control)"
+    previous_qdisc="$(sysctl -n net.core.default_qdisc)"
+    [[ -n "$previous_cc" && -n "$previous_qdisc" ]] ||
+      xiao_die "无法读取安装前的 TCP 拥塞控制或默认队列规则。"
+    xiao_state_set_string '.network.bbr.previous_congestion_control' "$previous_cc"
+    xiao_state_set_string '.network.bbr.previous_default_qdisc' "$previous_qdisc"
+    xiao_state_set_bool '.network.bbr.owned' true
+  fi
+
+  command -v modprobe >/dev/null 2>&1 && modprobe tcp_bbr >/dev/null 2>&1 || true
+  command -v modprobe >/dev/null 2>&1 && modprobe sch_fq >/dev/null 2>&1 || true
+  xiao_bbr_available || xiao_die "当前内核不支持 BBR，未修改拥塞控制。"
+
+  tmp="$(mktemp)"
+  printf '%s\n' \
+    '# Managed by Xiao Node Installer.' \
+    'net.core.default_qdisc = fq' \
+    'net.ipv4.tcp_congestion_control = bbr' > "$tmp"
+  install -m 0644 "$tmp" "$XIAO_SYSCTL_CONFIG"
+  rm -f "$tmp"
+
+  xiao_sysctl_set net.core.default_qdisc fq
+  xiao_sysctl_set net.ipv4.tcp_congestion_control bbr
+  xiao_info "已启用内核 BBR + fq。"
+}
+
+xiao_restore_bbr() {
+  local previous_cc previous_qdisc
+  [[ "$(xiao_state_get '.network.bbr.owned')" == "true" ]] || return 0
+  xiao_require_sysctl_scope
+  previous_cc="$(xiao_state_get '.network.bbr.previous_congestion_control')"
+  previous_qdisc="$(xiao_state_get '.network.bbr.previous_default_qdisc')"
+  [[ -n "$previous_cc" && -n "$previous_qdisc" ]] ||
+    xiao_die "缺少安装前的 BBR/fq 状态，拒绝删除托管配置。"
+
+  rm -f -- "$XIAO_SYSCTL_CONFIG"
+  xiao_sysctl_set net.core.default_qdisc "$previous_qdisc"
+  xiao_sysctl_set net.ipv4.tcp_congestion_control "$previous_cc"
+  xiao_state_set_bool '.network.bbr.owned' false
+  xiao_info "已移除 Xiao 的 BBR + fq 配置并恢复安装前状态。"
+}
+
+xiao_validate_bbr() {
+  [[ "$(xiao_state_get '.network.bbr.owned')" == "true" ]] || return 1
+  xiao_require_sysctl_scope
+  [[ -f "$XIAO_SYSCTL_CONFIG" && ! -L "$XIAO_SYSCTL_CONFIG" ]] || return 1
+  [[ "$(sysctl -n net.core.default_qdisc)" == "fq" ]] || return 1
+  [[ "$(sysctl -n net.ipv4.tcp_congestion_control)" == "bbr" ]] || return 1
 }
 
 # --- upstream: lib/ports.sh ---
@@ -554,6 +637,10 @@ xiao_restore_reconfigure_snapshot() {
   systemctl disable --now "$XIAO_HYSTERIA_HOP_SERVICE" >/dev/null 2>&1 || true
   if [[ -s "$XIAO_STATE_FILE" ]] && jq empty "$XIAO_STATE_FILE" >/dev/null 2>&1; then
     xiao_firewall_remove_recorded || true
+    if [[ "$(xiao_state_get '.network.bbr.owned')" == "true" ]] &&
+      [[ "$(jq -r '.network.bbr.owned // false' "$snapshot/state.json")" != "true" ]]; then
+      xiao_restore_bbr || return 1
+    fi
   fi
 
   for managed in "$XIAO_CONFIG_DIR" "$XIAO_CERT_DIR" "$XIAO_ACME_DIR" "$XIAO_OUTPUT_DIR" "$XIAO_ROOT/app"; do
@@ -616,6 +703,10 @@ xiao_cleanup_failed_install() {
     xiao_rollback_if_force || xiao_warn "部分冲突备份未能自动恢复，请检查：$XIAO_BACKUP_DIR"
     xiao_firewall_remove_recorded ||
       xiao_warn "部分防火墙规则未能自动撤销，请根据安装输出手动检查。"
+    xiao_restore_bbr || {
+      xiao_warn "BBR + fq 未能自动恢复；已保留 state.json 和现场，请人工检查。"
+      return 1
+    }
   fi
 
   systemctl disable --now "$XIAO_XRAY_SERVICE" >/dev/null 2>&1 || true
@@ -1043,6 +1134,7 @@ XIAO_HYSTERIA_LOG_DIR="$XIAO_LOG_DIR/hysteria2"
 XIAO_BACKUP_DIR="$XIAO_ROOT/backup"
 XIAO_STATE_FILE="$XIAO_ROOT/state.json"
 XIAO_COMMAND="/usr/local/bin/xiao"
+XIAO_SYSCTL_CONFIG="${XIAO_SYSCTL_CONFIG:-/etc/sysctl.d/99-xiao-bbr.conf}"
 
 XIAO_XRAY_SERVICE="xiao-xray.service"
 XIAO_HYSTERIA_SERVICE="xiao-hysteria2.service"
@@ -2101,6 +2193,7 @@ xiao_validate_outputs() {
 
 xiao_validate_install() {
   local reality_port hysteria_port fallback_port
+  xiao_validate_bbr || xiao_die "内核 BBR + fq 验证失败。"
   if xiao_protocol_enabled reality; then
     xiao_validate_xray_service_account || xiao_die "Reality 服务账户验证失败。"
     systemctl is-active --quiet "$XIAO_XRAY_SERVICE" || xiao_die "Reality 服务未 active。"
@@ -3372,6 +3465,7 @@ xiao_install() {
   (
     set -euo pipefail
     xiao_state_init
+    xiao_enable_bbr
     if [[ "$had_existing_state" == "true" && "${XIAO_FIREWALL_MODE_SET:-false}" == "false" ]]; then
       case "$(xiao_state_get '.firewall.mode')" in
         auto|none) XIAO_FIREWALL_MODE="$(xiao_state_get '.firewall.mode')" ;;
@@ -3471,6 +3565,7 @@ xiao_success_summary() {
   ech_enabled="$(xiao_state_get '.hysteria2.ech.enabled')"
   fallback_enabled="$(xiao_state_get '.hysteria2.fallback.enabled')"
   printf '\nXiao Node Installer 安装完成\n'
+  printf '\n系统网络\n拥塞控制：bbr\n默认队列：fq\n'
   if xiao_protocol_enabled reality; then
     printf '\nReality\n状态：active\n端口：%s/TCP\n' "$(xiao_state_get '.reality.port')"
   fi
@@ -3522,6 +3617,8 @@ xiao_status() {
   xiao_require_root
   xiao_require_existing_state
   printf 'Xiao Node Installer 状态\n\n'
+  printf 'TCP congestion control: %s\n' "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || printf unknown)"
+  printf 'Default qdisc: %s\n' "$(sysctl -n net.core.default_qdisc 2>/dev/null || printf unknown)"
   if xiao_protocol_enabled reality; then
     printf 'Reality service: '
     systemctl is-active "$XIAO_XRAY_SERVICE" 2>/dev/null || true
@@ -3578,6 +3675,7 @@ xiao_repair() {
 
   xiao_require_root
   xiao_require_repairable_state
+  xiao_enable_bbr
   if xiao_protocol_enabled reality; then
     xiao_ensure_service_user "$XIAO_XRAY_USER"
     xiao_install_xray_binary
@@ -3700,6 +3798,7 @@ xiao_apply_enabled_firewall() {
 xiao_uninstall_all() {
   xiao_require_root
   xiao_validate_uninstall_scope
+  xiao_restore_bbr
   xiao_firewall_remove_recorded
   systemctl disable --now "$XIAO_XRAY_SERVICE" >/dev/null 2>&1 || true
   systemctl disable --now "$XIAO_HYSTERIA_SERVICE" >/dev/null 2>&1 || true
@@ -3711,7 +3810,7 @@ xiao_uninstall_all() {
   xiao_remove_recorded_service_users
   rm -rf "$XIAO_ROOT"
   rm -f "$XIAO_COMMAND"
-  xiao_info "已卸载 Xiao Node Installer。未修改 3X-UI、用户原有 Xray/Hysteria2、Web 服务、SSH、Fail2ban、sysctl 或其他防火墙规则。"
+  xiao_info "已卸载 Xiao Node Installer，并恢复安装前的拥塞控制与默认队列规则。未修改 3X-UI、用户原有 Xray/Hysteria2、Web 服务、SSH、Fail2ban 或其他防火墙规则。"
 }
 
 xiao_uninstall_protocol() {

@@ -124,6 +124,7 @@ mock_install_prerequisites() {
   [ "$(jq -r '.hysteria2.cert_mode' "$XIAO_STATE_FILE")" = "self-signed" ]
   [ "$(jq -r '.hysteria2.fallback.enabled' "$XIAO_STATE_FILE")" = "false" ]
   [ "$(jq -r '.firewall.hop.owned' "$XIAO_STATE_FILE")" = "false" ]
+  [ "$(jq -r '.network.bbr.owned' "$XIAO_STATE_FILE")" = "false" ]
 }
 
 @test "matching installed binary hashes are reused without downloading" {

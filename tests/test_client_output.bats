@@ -680,6 +680,8 @@ file_mode_client() {
   # shellcheck disable=SC2317,SC2329
   xiao_require_standard_project_paths() { :; }
   # shellcheck disable=SC2317,SC2329
+  xiao_enable_bbr() { :; }
+  # shellcheck disable=SC2317,SC2329
   xiao_ensure_service_user() { :; }
   # shellcheck disable=SC2317,SC2329
   xiao_install_xray_binary() { :; }

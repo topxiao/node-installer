@@ -117,6 +117,7 @@ skip
 - Hysteria2 证书：自签名，SNI 为 `xiao.local`
 - Hysteria2 主链路：标准 HTTP/3 外观，不启用混淆
 - ECH、Salamander 备用服务和端口跳跃：默认关闭
+- Linux 内核网络：默认启用 TCP BBR，并将默认队列规则设为 `fq`
 
 TCP 和 UDP 独立检测，因此两种协议可以同时使用数字端口 `443`。
 
@@ -198,6 +199,7 @@ xiao uninstall --protocol hysteria2
 - 自定义 nftables/iptables 只提示、不修改
 - 强制替换前备份与失败回滚；首次安装失败时清理本次创建的资源
 - 已安装项目重新配置前创建快照，失败时恢复原状态、配置、证书、输出和 unit
+- 通过独立的 `/etc/sysctl.d/99-xiao-bbr.conf` 管理 BBR + `fq`，首次安装失败或完整卸载时恢复安装前状态
 - `status` 只读校验已有状态，不会创建空的 `state.json`
 - `repair` 要求完整状态，不主动轮换已有凭据，并恢复配置、管理命令和已记录的防火墙模式
 - 卸载只处理 `state.json` 记录的项目资源

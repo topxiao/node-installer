@@ -445,6 +445,19 @@ bash ./install.sh install --manage-firewall
 bash ./install.sh install --no-firewall
 ```
 
+### 内核 BBR + `fq`
+
+安装和修复默认加载内核 BBR，并写入独立的托管配置：
+
+```text
+/etc/sysctl.d/99-xiao-bbr.conf
+```
+
+运行时设置为 `net.ipv4.tcp_congestion_control=bbr` 和
+`net.core.default_qdisc=fq`。脚本会在 `state.json` 中记录修改前的两个值；
+首次安装失败或完整卸载时删除托管文件并恢复原值。若同名配置文件已存在但不在
+Xiao 状态中，脚本会拒绝覆盖。只卸载单个协议时保留该配置。
+
 预期结果：不修改主机防火墙，并提示手动放行实际 TCP、UDP 端口。该参数也
 不会修改云防火墙。
 
@@ -820,7 +833,7 @@ xiao uninstall --protocol hysteria2
 
 - 3X-UI。
 - 用户原有的 Xray、Hysteria2 和 Web 服务。
-- SSH、Fail2ban、sysctl。
+- SSH、Fail2ban，以及 Xiao 未管理的其他 sysctl 配置。
 - 未由本脚本记录创建的防火墙规则。
 - VPS 服务商侧的云防火墙和安全组。
 
