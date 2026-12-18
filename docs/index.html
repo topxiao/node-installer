@@ -44,6 +44,21 @@
             <span>安装命令</span>
           </button>
           <button
+            id="tab-sb-cf"
+            class="tool-tab"
+            type="button"
+            role="tab"
+            tabindex="-1"
+            aria-selected="false"
+            aria-controls="panel-sb-cf"
+            data-tab="sb-cf"
+          >
+            <svg class="tab-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+            </svg>
+            <span>sb-cf 一键</span>
+          </button>
+          <button
             id="tab-yaml"
             class="tool-tab"
             type="button"
@@ -328,7 +343,210 @@
         </aside>
       </div>
 
-      <!-- 工作台 2：自建节点转 Clash / Mihomo YAML -->
+      <!-- 工作台 2：sb-cf.sh 五/六协议 + Cloudflare 一键命令生成器 -->
+      <div id="panel-sb-cf" class="workspace" role="tabpanel" aria-labelledby="tab-sb-cf" hidden>
+        <form id="sbcf-form" class="config-panel" novalidate>
+          <div class="panel-heading">
+            <div>
+              <h1>sb-cf.sh 一键部署</h1>
+              <p class="panel-sub">封装官方 sing-box-yg (<code>sb.sh</code>)，自动完成 Cloudflare 解析、ACME 域名证书、VPS 优化与可选第 6 个固定 Argo 节点。</p>
+            </div>
+            <button class="text-button" type="reset">恢复默认</button>
+          </div>
+
+          <div class="preset-bar" role="group" aria-label="sb-cf 常用部署预设">
+            <span class="preset-label">快速预设</span>
+            <button class="preset-chip" type="button" data-sbcf-preset="five-clean">好线路五协议（关 Argo）</button>
+            <button class="preset-chip" type="button" data-sbcf-preset="six-argo">六协议含固定 Argo</button>
+            <button class="preset-chip" type="button" data-sbcf-preset="minimal">纯部署（无优化 / 无 Argo）</button>
+            <button class="preset-chip" type="button" data-sbcf-preset="env-mode">环境变量模板</button>
+          </div>
+
+          <section class="form-section" aria-labelledby="sbcf-base-title">
+            <div class="section-heading">
+              <h2 id="sbcf-base-title">Cloudflare 域名与凭据方式</h2>
+              <p>页面绝不收集 Cloudflare Account ID 或 API Token，仅生成带安全占位符或终端交互输入的命令。</p>
+            </div>
+
+            <div class="field-grid">
+              <label class="field field-wide">
+                <span>Cloudflare 主域名 <em>可选（留空将在 VPS 终端交互输入）</em></span>
+                <input name="domain" type="text" inputmode="url" placeholder="node1.example.com" autocomplete="off">
+                <small>未解析会自动创建灰云 A/AAAA 记录；供 Hysteria2 / Tuic5 / Anytls / Vmess-ws-tls 使用，不支持 <code>*.xxx</code> 泛域名。</small>
+              </label>
+
+              <fieldset class="field field-wide segmented-field">
+                <legend>Account ID 与 API Token 填入方式</legend>
+                <div class="segmented-control segmented-control-2">
+                  <label><input type="radio" name="credentialMode" value="interactive" checked><span>VPS 终端交互输入（推荐，不留历史）</span></label>
+                  <label><input type="radio" name="credentialMode" value="env-placeholder"><span>环境变量占位符（粘贴后替换）</span></label>
+                </div>
+                <small>API Token 基础需勾选 <code>Zone:Zone:Read</code> + <code>Zone:DNS:Edit</code>；启用固定 Argo 另加 <code>Account:Cloudflare Tunnel:Edit</code>。</small>
+              </fieldset>
+
+              <label class="field">
+                <span>解析与节点 IP 偏好</span>
+                <span class="select-wrap">
+                  <select name="ipVersion">
+                    <option value="auto">自动（优先 IPv4，无则 IPv6）</option>
+                    <option value="4">强制 IPv4（A 记录）</option>
+                    <option value="6">强制 IPv6（AAAA 记录）</option>
+                  </select>
+                </span>
+              </label>
+
+              <label class="field">
+                <span>Reality 伪装域名 <em>可选</em></span>
+                <input name="realitySni" type="text" placeholder="apple.com（默认）或 www.intel.com" autocomplete="off">
+              </label>
+
+              <label class="check-field">
+                <input name="realityPort443" type="checkbox">
+                <span><strong>Reality 固定 443/TCP</strong><small>默认不勾选为随机端口；生成 <code>--reality-port 443</code>，纯代理新机推荐。</small></span>
+              </label>
+
+              <label class="check-field">
+                <input name="hy2Port443" type="checkbox">
+                <span><strong>Hysteria2 固定 443/UDP</strong><small>默认不勾选为随机端口；生成 <code>--hy2-port 443</code>，可与 443/TCP 共存。</small></span>
+              </label>
+            </div>
+          </section>
+
+          <section class="form-section" aria-labelledby="sbcf-argo-title">
+            <div class="section-heading">
+              <h2 id="sbcf-argo-title">第 6 个 Argo 固定隧道节点</h2>
+              <p>使用独立一级子域名（如 <code>argo-node1.example.com</code>）开小黄云，不影响主域名灰云直连；好线路 VPS 如不需要可直接关闭。</p>
+            </div>
+
+            <div class="field-grid">
+              <fieldset class="field field-wide segmented-field">
+                <legend>Argo 隧道策略</legend>
+                <div class="segmented-control">
+                  <label><input type="radio" name="argoMode" value="auto" checked><span>自动检测权限</span></label>
+                  <label><input type="radio" name="argoMode" value="enable"><span>强制启用（--argo）</span></label>
+                  <label><input type="radio" name="argoMode" value="disable"><span>关闭（--no-argo）</span></label>
+                </div>
+              </fieldset>
+
+              <label class="field conditional-field" data-sbcf-argo-field="active">
+                <span>Argo 专用域名 <em>可选</em></span>
+                <input name="argoDomain" type="text" placeholder="留空自动派生 argo-node1.example.com" autocomplete="off">
+                <small>必须与主域名不同；建议使用根域下的一级子域名以兼容 CF 免费证书。</small>
+              </label>
+
+              <label class="field conditional-field" data-sbcf-argo-field="active">
+                <span>Argo CF 优选地址 <em>可选</em></span>
+                <input name="argoCdnHost" type="text" placeholder="cloudflare-ech.com" autocomplete="off">
+                <small>写入第 6 个 <code>vmess://</code> 节点的连接地址（<code>add</code> 字段）。</small>
+              </label>
+            </div>
+          </section>
+
+          <details class="advanced-section" id="sbcf-advanced">
+            <summary>
+              <span class="summary-text">
+                <strong>VPS 优化、证书与防火墙选项</strong>
+                <small>默认开启 BBR+FQ+QUIC 缓冲、小内存 Swap、100M 日志限流与上海时区</small>
+              </span>
+              <span class="summary-badge">
+                <span class="summary-action">展开</span>
+                <svg class="summary-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </span>
+            </summary>
+            <div class="advanced-body">
+              <div class="field-grid">
+                <label class="check-field">
+                  <input name="optimize" type="checkbox" checked>
+                  <span><strong>启用默认 VPS 优化</strong><small>取消勾选将输出 <code>--no-optimize</code>。</small></span>
+                </label>
+
+                <label class="field conditional-field" data-sbcf-opt-field="enabled">
+                  <span>系统时区 <em>可选</em></span>
+                  <input name="timezone" type="text" placeholder="Asia/Shanghai" autocomplete="off">
+                </label>
+
+                <label class="field">
+                  <span>ACME 注册邮箱 <em>可选</em></span>
+                  <input name="acmeEmail" type="email" placeholder="留空自动生成随机邮箱" autocomplete="email">
+                </label>
+
+                <label class="check-field">
+                  <input name="fail2ban" type="checkbox">
+                  <span><strong>启用 fail2ban 防护 SSH</strong><small>生成 <code>--fail2ban</code>，绝不修改现有 SSH 端口。</small></span>
+                </label>
+
+                <label class="check-field">
+                  <input name="vmessNoTls" type="checkbox">
+                  <span><strong>Vmess-ws 关闭本地 TLS</strong><small>生成 <code>--vmess-no-tls</code>（仅在需复用原版 Argo 菜单时启用）。</small></span>
+                </label>
+
+                <label class="check-field">
+                  <input name="keepFirewall" type="checkbox">
+                  <span><strong>保留主机防火墙</strong><small>生成 <code>--keep-firewall</code>，不让 <code>sb.sh</code> 关闭防火墙。</small></span>
+                </label>
+
+                <label class="check-field">
+                  <input name="skipDns" type="checkbox">
+                  <span><strong>跳过自动 DNS 解析</strong><small>生成 <code>--skip-dns</code>，域名已手工解析时可用。</small></span>
+                </label>
+
+                <label class="check-field">
+                  <input name="forceCert" type="checkbox">
+                  <span><strong>强制重签域名证书</strong><small>生成 <code>--force-cert</code>，覆盖已有本地同域名证书。</small></span>
+                </label>
+              </div>
+            </div>
+          </details>
+        </form>
+
+        <aside class="command-panel" aria-labelledby="sbcf-command-title">
+          <div class="command-status">
+            <span class="status-pill">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="sbcf-status-text">命令已就绪</span>
+            </span>
+            <span class="version-badge" id="sbcf-version-badge">sb-cf · main</span>
+          </div>
+
+          <div class="command-heading">
+            <h2 id="sbcf-command-title">一键执行命令</h2>
+            <div class="output-actions">
+              <button id="sbcf-format-toggle" class="ghost-button" type="button" aria-pressed="false" title="切换多行或单行命令">单行</button>
+              <button id="sbcf-copy-button" class="copy-button" type="button">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span>复制命令</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="terminal" role="region" aria-label="生成的 sb-cf.sh Shell 命令" tabindex="0">
+            <div class="terminal-rail">
+              <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="terminal-caption">bash · root · sb-cf.sh</span>
+            </div>
+            <pre><code id="sbcf-command-output"></code></pre>
+          </div>
+
+          <div id="sbcf-validation-summary" class="validation-summary" aria-live="polite"></div>
+
+          <div class="run-note">
+            <span class="run-note-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+              </svg>
+            </span>
+            <p id="sbcf-run-note-text"><strong>在 VPS 终端中运行</strong>粘贴执行后按提示输入 Account ID 与 API Token（输入不回显），完成后直接复制终端汇总的 5/6 条链接到顶部「节点转 Clash YAML」即可生成配置文件。</p>
+          </div>
+          <p class="privacy-note">本页面不收集任何 Cloudflare 凭据或 Token，全部校验在本地浏览器完成。</p>
+        </aside>
+      </div>
+
+      <!-- 工作台 3：自建节点转 Clash / Mihomo YAML -->
       <div id="panel-yaml" class="workspace" role="tabpanel" aria-labelledby="tab-yaml" hidden>
         <form id="yaml-form" class="config-panel" novalidate>
           <div class="panel-heading">

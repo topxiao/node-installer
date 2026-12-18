@@ -535,6 +535,10 @@ summary:focus-visible {
   border-radius: var(--radius-lg);
 }
 
+.segmented-control-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .segmented-control label {
   position: relative;
 }
@@ -1144,13 +1148,17 @@ footer {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-self: stretch;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .tool-tab {
+    flex: 1 1 auto;
+    min-width: 0;
     padding: 9px 10px;
-    font-size: 12.5px;
+    font-size: 12px;
+    gap: 5px;
   }
 
   main {
@@ -1208,6 +1216,17 @@ footer {
     left: 12px;
     bottom: 14px;
     text-align: center;
+  }
+}
+
+@media (max-width: 520px) {
+  .tool-tab {
+    padding: 8px 6px;
+    font-size: 12px;
+  }
+
+  .tab-icon {
+    display: none;
   }
 }
 

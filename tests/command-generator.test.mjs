@@ -212,3 +212,102 @@ test("supports structured singleLine command output", () => {
   assert.ok(!result.command.includes("\n"));
   assert.match(result.command, /--server-host 'node\.example\.com'/);
 });
+
+test("generates default interactive sb-cf.sh command without secrets", () => {
+  const result = generator.generateSbCfCommand({});
+  assert.deepEqual(Array.from(result.errors), []);
+  assert.match(result.command, /topxiao\/node-installer\/main\/sb-cf\.sh/);
+  assert.match(result.command, /sudo bash$/);
+  assert.doesNotMatch(result.command, /CF_API_TOKEN/);
+});
+
+test("generates sb-cf.sh env-placeholder command with proper sudo env placement", () => {
+  const multi = generator.generateSbCfCommand({
+    credentialMode: "env-placeholder",
+    domain: "HTTPS://Node1.Example.COM/",
+    argoMode: "enable",
+    argoDomain: "argo-node1.example.com",
+    argoCdnHost: "104.16.1.1",
+    realitySni: "www.intel.com",
+    fail2ban: true,
+  });
+  assert.deepEqual(Array.from(multi.errors), []);
+  assert.match(multi.command, /sudo CF_ACCOUNT_ID='<YOUR_CF_ACCOUNT_ID>'/);
+  assert.match(multi.command, /CF_API_TOKEN='<YOUR_CF_API_TOKEN>'/);
+  assert.match(multi.command, /--domain 'node1\.example\.com'/);
+  assert.match(multi.command, /--argo\b/);
+  assert.match(multi.command, /--argo-domain 'argo-node1\.example\.com'/);
+  assert.match(multi.command, /--argo-cdn-host '104\.16\.1\.1'/);
+  assert.match(multi.command, /--reality-sni 'www\.intel\.com'/);
+  assert.match(multi.command, /--fail2ban\b/);
+
+  const single = generator.generateSbCfCommand(
+    {
+      credentialMode: "env-placeholder",
+      domain: "node1.example.com",
+      argoMode: "disable",
+      optimize: false,
+      vmessNoTls: true,
+      keepFirewall: true,
+      skipDns: true,
+      forceCert: true,
+    },
+    { singleLine: true }
+  );
+  assert.deepEqual(Array.from(single.errors), []);
+  assert.ok(!single.command.includes("\n"));
+  assert.match(single.command, /\| sudo CF_ACCOUNT_ID='<YOUR_CF_ACCOUNT_ID>' CF_API_TOKEN='<YOUR_CF_API_TOKEN>' bash -s -- /);
+  assert.match(single.command, /--no-argo/);
+  assert.match(single.command, /--no-optimize/);
+  assert.match(single.command, /--vmess-no-tls/);
+  assert.match(single.command, /--keep-firewall/);
+  assert.match(single.command, /--skip-dns/);
+  assert.match(single.command, /--force-cert/);
+});
+
+test("validates sb-cf.sh domain wildcards, Argo domain conflicts, and inactive field omission", () => {
+  const wildcard = generator.generateSbCfCommand({ domain: "*.example.com" });
+  assert.equal(wildcard.command, "");
+  assert.match(wildcard.errors.join(" "), /不支持泛域名/);
+
+  const sameArgo = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    argoMode: "enable",
+    argoDomain: "node1.example.com",
+  });
+  assert.equal(sameArgo.command, "");
+  assert.match(sameArgo.errors.join(" "), /不能与主域名相同/);
+
+  const disabledArgo = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    argoMode: "disable",
+    argoDomain: "node1.example.com",
+    argoCdnHost: "bad host with spaces",
+  });
+  assert.deepEqual(Array.from(disabledArgo.errors), []);
+  assert.doesNotMatch(disabledArgo.command, /--argo-domain|--argo-cdn-host/);
+
+  const badEmail = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    acmeEmail: "not-an-email",
+    timezone: "Asia/Shanghai; rm -rf /",
+  });
+  assert.equal(badEmail.command, "");
+  assert.match(badEmail.errors.join(" "), /邮箱/);
+  assert.match(badEmail.errors.join(" "), /时区/);
+});
+
+test("sb-cf.sh defaults to random ports and emits 443 flags only when checked", () => {
+  const defaultRes = generator.generateSbCfCommand({ domain: "node1.example.com" });
+  assert.deepEqual(Array.from(defaultRes.errors), []);
+  assert.doesNotMatch(defaultRes.command, /--reality-port|--hy2-port/);
+
+  const both443 = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    realityPort443: true,
+    hy2Port443: true,
+  });
+  assert.deepEqual(Array.from(both443.errors), []);
+  assert.match(both443.command, /--reality-port '443'/);
+  assert.match(both443.command, /--hy2-port '443'/);
+});

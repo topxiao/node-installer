@@ -5,6 +5,9 @@
   const allowedVersions = new Set(["v0.3.1", "main"]);
   const allowedProtocols = new Set(["all", "reality", "hysteria2"]);
   const allowedClients = new Set(["", "shadowrocket", "v2rayn", "v2rayng", "mihomo", "sing-box", "all", "skip"]);
+  const allowedSbCfIpVersions = new Set(["auto", "4", "6"]);
+  const allowedSbCfArgoModes = new Set(["auto", "enable", "disable"]);
+  const allowedSbCfCredentialModes = new Set(["interactive", "env-placeholder"]);
 
   function shellQuote(value) {
     return `'${String(value).replaceAll("'", `'\\''`)}'`;
@@ -270,10 +273,174 @@
     };
   }
 
+  function normalizeSbCfDomain(value) {
+    let domain = String(value || "").trim();
+    domain = domain.replace(/^https?:\/\//i, "");
+    domain = domain.split("/")[0].replace(/\.+$/, "");
+    return domain.toLowerCase();
+  }
+
+  function normalizeSbCfConfig(input = {}) {
+    return {
+      credentialMode: String(input.credentialMode || "interactive").trim(),
+      domain: normalizeSbCfDomain(input.domain || ""),
+      ipVersion: String(input.ipVersion || "auto").trim(),
+      argoMode: String(input.argoMode || "auto").trim(),
+      argoDomain: normalizeSbCfDomain(input.argoDomain || ""),
+      argoCdnHost: String(input.argoCdnHost || "").trim(),
+      vmessNoTls: Boolean(input.vmessNoTls),
+      realityPort443: Boolean(input.realityPort443),
+      hy2Port443: Boolean(input.hy2Port443),
+      realitySni: normalizeSbCfDomain(input.realitySni || ""),
+      acmeEmail: String(input.acmeEmail || "").trim(),
+      optimize: input.optimize === undefined ? true : Boolean(input.optimize),
+      timezone: String(input.timezone || "").trim(),
+      fail2ban: Boolean(input.fail2ban),
+      keepFirewall: Boolean(input.keepFirewall),
+      skipDns: Boolean(input.skipDns),
+      forceCert: Boolean(input.forceCert),
+    };
+  }
+
+  function validateSbCfConfig(input) {
+    const config = normalizeSbCfConfig(input);
+    const errors = [];
+
+    if (!allowedSbCfCredentialModes.has(config.credentialMode)) {
+      errors.push("凭据填入方式无效。");
+    }
+    if (!allowedSbCfIpVersions.has(config.ipVersion)) {
+      errors.push("IP 偏好仅支持 auto、4 或 6。");
+    }
+    if (!allowedSbCfArgoModes.has(config.argoMode)) {
+      errors.push("Argo 隧道模式无效。");
+    }
+
+    if (config.domain) {
+      if (config.domain.startsWith("*")) {
+        errors.push("主域名不支持泛域名（*.xxx）：Hysteria2 / Tuic5 / Anytls 节点链接需要具体域名。");
+      } else if (!isDomain(config.domain)) {
+        errors.push("主域名格式不正确，请填写类似 node1.example.com 的有效域名。");
+      }
+    }
+
+    if (config.argoMode !== "disable") {
+      if (config.argoDomain) {
+        if (config.argoDomain.startsWith("*")) {
+          errors.push("Argo 域名不支持泛域名（*.xxx）。");
+        } else if (!isDomain(config.argoDomain)) {
+          errors.push("Argo 域名格式不正确，请填写类似 argo-node1.example.com 的有效域名。");
+        } else if (config.domain && config.argoDomain === config.domain) {
+          errors.push("Argo 域名不能与主域名相同：主域名必须保持灰云直连，Argo 必须使用独立子域名开小黄云。");
+        }
+      }
+      if (config.argoCdnHost && (hasLineBreak(config.argoCdnHost) || !isServerHost(config.argoCdnHost))) {
+        errors.push("Argo 优选地址必须是有效的域名、IPv4 或 IPv6，不能包含空格或端口。");
+      }
+    }
+
+    if (config.realitySni) {
+      if (config.realitySni.startsWith("*") || !isDomain(config.realitySni)) {
+        errors.push("Reality 伪装域名必须是有效的 ASCII 或 Punycode 域名。");
+      }
+    }
+
+    if (config.acmeEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.acmeEmail)) {
+      errors.push("ACME 邮箱格式不正确。");
+    }
+
+    if (config.optimize && config.timezone && !/^[A-Za-z0-9_+./-]+$/.test(config.timezone)) {
+      errors.push("时区格式无效，例如 Asia/Shanghai。");
+    }
+
+    return { config, errors };
+  }
+
+  function buildSbCfOptionPairs(config) {
+    const pairs = [];
+    appendOptionPair(pairs, "--domain", config.domain);
+    if (config.ipVersion !== "auto") appendOptionPair(pairs, "--ip-version", config.ipVersion);
+
+    if (config.argoMode === "enable") pairs.push(["--argo"]);
+    if (config.argoMode === "disable") pairs.push(["--no-argo"]);
+    if (config.argoMode !== "disable") {
+      appendOptionPair(pairs, "--argo-domain", config.argoDomain);
+      if (config.argoCdnHost && config.argoCdnHost !== "cloudflare-ech.com") {
+        appendOptionPair(pairs, "--argo-cdn-host", config.argoCdnHost);
+      }
+    }
+
+    if (config.vmessNoTls) pairs.push(["--vmess-no-tls"]);
+    if (config.realityPort443) pairs.push(["--reality-port", "443"]);
+    if (config.hy2Port443) pairs.push(["--hy2-port", "443"]);
+    appendOptionPair(pairs, "--reality-sni", config.realitySni);
+    appendOptionPair(pairs, "--email", config.acmeEmail);
+
+    if (!config.optimize) {
+      pairs.push(["--no-optimize"]);
+    } else if (config.timezone && config.timezone !== "Asia/Shanghai") {
+      appendOptionPair(pairs, "--timezone", config.timezone);
+    }
+
+    if (config.fail2ban) pairs.push(["--fail2ban"]);
+    if (config.keepFirewall) pairs.push(["--keep-firewall"]);
+    if (config.skipDns) pairs.push(["--skip-dns"]);
+    if (config.forceCert) pairs.push(["--force-cert"]);
+    return pairs;
+  }
+
+  function buildSbCfArguments(config) {
+    return buildSbCfOptionPairs(config).flat();
+  }
+
+  function generateSbCfCommand(input, options = {}) {
+    const result = validateSbCfConfig(input);
+    if (result.errors.length > 0) return { ...result, command: "", singleLineCommand: "" };
+
+    const sourceUrl = `https://raw.githubusercontent.com/${repository}/main/sb-cf.sh`;
+    const pairs = buildSbCfOptionPairs(result.config);
+    const useEnvPlaceholder = result.config.credentialMode === "env-placeholder";
+    const envPrefix = useEnvPlaceholder
+      ? "CF_ACCOUNT_ID='<YOUR_CF_ACCOUNT_ID>' CF_API_TOKEN='<YOUR_CF_API_TOKEN>' "
+      : "";
+
+    const lines = [
+      "curl -fsSL --proto '=https' --tlsv1.2 \\",
+      `  ${shellQuote(sourceUrl)} |`,
+    ];
+
+    if (useEnvPlaceholder) {
+      lines.push(
+        "  sudo CF_ACCOUNT_ID='<YOUR_CF_ACCOUNT_ID>' \\",
+        "    CF_API_TOKEN='<YOUR_CF_API_TOKEN>' \\",
+        pairs.length > 0 ? "    bash -s -- \\" : "    bash"
+      );
+    } else {
+      lines.push(pairs.length > 0 ? "  sudo bash -s -- \\" : "  sudo bash");
+    }
+
+    if (pairs.length > 0) {
+      lines.push(...formatOptionPairs(pairs));
+    }
+
+    const command = lines.join("\n");
+    const singleLineArgs = pairs.length > 0 ? ` -s -- ${formatOptionPairsSingleLine(pairs)}` : "";
+    const singleLineCommand = `curl -fsSL --proto '=https' --tlsv1.2 ${shellQuote(sourceUrl)} | sudo ${envPrefix}bash${singleLineArgs}`;
+
+    return {
+      ...result,
+      command: options.singleLine ? singleLineCommand : command,
+      singleLineCommand,
+    };
+  }
+
   globalObject.XiaoCommandGenerator = Object.freeze({
     shellQuote,
     validateConfig,
     buildArguments,
     generateCommand,
+    validateSbCfConfig,
+    buildSbCfArguments,
+    generateSbCfCommand,
   });
 })(typeof globalThis === "undefined" ? window : globalThis);

@@ -9,9 +9,10 @@ Xiao Node Installer `v0.3.1` 是一个可读、独立的 Bash 单文件安装器
 
 ## 网页工具箱（命令生成与 Clash YAML 转换）
 
-仓库的 [`docs/`](docs/) 目录提供无需后端和构建步骤的纯静态网页，包含两个标签页：
+仓库的 [`docs/`](docs/) 目录提供无需后端和构建步骤的纯静态网页，包含三个标签页：
 
-- **安装命令**（`#installer`）：在浏览器本地校验参数、支持常用部署预设与单/多行格式切换，生成经过 Shell 转义的安装命令。
+- **安装命令**（`#installer`）：在浏览器本地校验参数、支持常用部署预设与单/多行格式切换，生成经过 Shell 转义的 `install.sh` 安装命令。
+- **sb-cf 一键**（`#sb-cf`）：为仓库内独立脚本 [`sb-cf.sh`](sb-cf.sh)（封装 `sing-box-yg` + Cloudflare DNS/ACME/Argo 固定隧道 + 原生 VPS 优化 + 可选 443 端口）生成一键执行命令，页面不收集任何 Cloudflare Token 或凭据。
 - **节点转 Clash YAML**（`#yaml`）：将 `vless://`（含 Reality）、`hy2://` / `hysteria2://`、`tuic://`、`anytls://`、`vmess://`、`trojan://`、`ss://` 及 Base64 订阅在浏览器本地转换为 Mihomo / Clash Verge Rev 标准 YAML，支持「完整配置（内置 DNS / 6 代理组 / 分流规则）」「空壳模板」「仅 proxies 列表」三种模式及可选公司内网联动。
 
 所有校验与转换均在浏览器本地完成，不会上传或保存任何参数与节点凭据。
@@ -21,6 +22,7 @@ Xiao Node Installer `v0.3.1` 是一个可读、独立的 Bash 单文件安装器
 
 ```text
 https://topxiao.github.io/node-installer/
+https://topxiao.github.io/node-installer/#sb-cf
 https://topxiao.github.io/node-installer/#yaml
 ```
 

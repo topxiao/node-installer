@@ -24,7 +24,7 @@
         if (/^\s*#/.test(line)) {
           return `<span class="tok-comment">${escapeHtml(line)}</span>`;
         }
-        const tokenPattern = /'(?:[^']|'\\'')*'|(?<=^|\s)(?:--[a-zA-Z0-9.-]*|-[a-zA-Z0-9]+)(?=\s|$)|(?<=^|\s)(?:curl|sudo|bash|install)(?=\s|$)|(?:\||\\$)/g;
+        const tokenPattern = /'(?:[^']|'\\'')*'|(?<=^|\s)[A-Z][A-Z0-9_]+=(?='|[^\s])|(?<=^|\s)(?:--[a-zA-Z0-9.-]*|-[a-zA-Z0-9]+)(?=\s|$)|(?<=^|\s)(?:curl|sudo|bash|install)(?=\s|$)|(?:\||\\$)/g;
         let out = "";
         let lastIndex = 0;
         for (const match of line.matchAll(tokenPattern)) {
@@ -33,6 +33,7 @@
           const token = match[0];
           let cls = "tok-punct";
           if (token.startsWith("'")) cls = "tok-string";
+          else if (token.endsWith("=")) cls = "tok-key";
           else if (token.startsWith("-")) cls = "tok-flag";
           else if (token === "|" || token === "\\") cls = "tok-punct";
           else cls = "tok-cmd";
@@ -105,15 +106,22 @@
     }
   }
 
-  // ── 顶部双工具 Tab + URL Hash 同步 ─────────────────────────────────────────
+  // ── 顶部三工具 Tab + URL Hash 同步 ─────────────────────────────────────────
   const tabButtons = Array.from(document.querySelectorAll(".tool-tab"));
   const panels = {
     installer: document.querySelector("#panel-installer"),
+    "sb-cf": document.querySelector("#panel-sb-cf"),
     yaml: document.querySelector("#panel-yaml"),
   };
 
+  function resolveTabFromHash(hash) {
+    if (hash === "#yaml") return "yaml";
+    if (hash === "#sb-cf" || hash === "#sbcf") return "sb-cf";
+    return "installer";
+  }
+
   function setActiveTab(tabName, updateHash = true) {
-    const target = tabName === "yaml" ? "yaml" : "installer";
+    const target = Object.prototype.hasOwnProperty.call(panels, tabName) ? tabName : "installer";
     tabButtons.forEach((btn) => {
       const active = btn.dataset.tab === target;
       btn.classList.toggle("is-active", active);
@@ -124,7 +132,7 @@
       panel.hidden = key !== target;
     });
     if (updateHash) {
-      const desiredHash = target === "yaml" ? "#yaml" : "#installer";
+      const desiredHash = `#${target}`;
       if (window.location.hash !== desiredHash) {
         window.history.replaceState(null, "", desiredHash);
       }
@@ -148,7 +156,7 @@
   });
 
   window.addEventListener("hashchange", () => {
-    setActiveTab(window.location.hash === "#yaml" ? "yaml" : "installer", false);
+    setActiveTab(resolveTabFromHash(window.location.hash), false);
   });
 
   // ── 通用折叠面板文案切换 ────────────────────────────────────────────────────
@@ -337,7 +345,189 @@
     render();
   })();
 
-  // ── 工作台 2：自建节点转 Clash YAML ─────────────────────────────────────────
+  // ── 工作台 2：sb-cf.sh 五/六协议 + Cloudflare 一键命令生成器 ─────────────────
+  (function initSbCfPanel() {
+    const form = document.querySelector("#sbcf-form");
+    const panel = document.querySelector("#panel-sb-cf");
+    if (!form || !panel) return;
+
+    const output = document.querySelector("#sbcf-command-output");
+    const copyButton = document.querySelector("#sbcf-copy-button");
+    const formatToggle = document.querySelector("#sbcf-format-toggle");
+    const statusText = document.querySelector("#sbcf-status-text");
+    const validationSummary = document.querySelector("#sbcf-validation-summary");
+    const runNoteText = document.querySelector("#sbcf-run-note-text");
+    const presetButtons = Array.from(form.querySelectorAll("[data-sbcf-preset]"));
+    const advancedDetails = document.querySelector("#sbcf-advanced");
+
+    let currentCommand = "";
+    let singleLineMode = false;
+
+    const SBCF_DEFAULTS = {
+      domain: "",
+      credentialMode: "interactive",
+      ipVersion: "auto",
+      realitySni: "",
+      realityPort443: false,
+      hy2Port443: false,
+      argoMode: "auto",
+      argoDomain: "",
+      argoCdnHost: "",
+      optimize: true,
+      timezone: "",
+      acmeEmail: "",
+      fail2ban: false,
+      vmessNoTls: false,
+      keepFirewall: false,
+      skipDns: false,
+      forceCert: false,
+    };
+
+    const SBCF_PRESETS = {
+      "five-clean": {
+        domain: "node1.example.com",
+        credentialMode: "interactive",
+        argoMode: "disable",
+        optimize: true,
+      },
+      "six-argo": {
+        domain: "node1.example.com",
+        credentialMode: "interactive",
+        argoMode: "enable",
+        optimize: true,
+      },
+      minimal: {
+        domain: "node1.example.com",
+        credentialMode: "interactive",
+        argoMode: "disable",
+        optimize: false,
+      },
+      "env-mode": {
+        domain: "node1.example.com",
+        credentialMode: "env-placeholder",
+        argoMode: "auto",
+        optimize: true,
+      },
+    };
+
+    function readForm() {
+      const checkedCred = form.querySelector('input[name="credentialMode"]:checked');
+      const checkedArgo = form.querySelector('input[name="argoMode"]:checked');
+      return {
+        domain: form.elements.domain.value,
+        credentialMode: checkedCred ? checkedCred.value : "interactive",
+        ipVersion: form.elements.ipVersion.value,
+        realitySni: form.elements.realitySni.value,
+        realityPort443: form.elements.realityPort443.checked,
+        hy2Port443: form.elements.hy2Port443.checked,
+        argoMode: checkedArgo ? checkedArgo.value : "auto",
+        argoDomain: form.elements.argoDomain.value,
+        argoCdnHost: form.elements.argoCdnHost.value,
+        optimize: form.elements.optimize.checked,
+        timezone: form.elements.timezone.value,
+        acmeEmail: form.elements.acmeEmail.value,
+        fail2ban: form.elements.fail2ban.checked,
+        vmessNoTls: form.elements.vmessNoTls.checked,
+        keepFirewall: form.elements.keepFirewall.checked,
+        skipDns: form.elements.skipDns.checked,
+        forceCert: form.elements.forceCert.checked,
+      };
+    }
+
+    function updateVisibility(config) {
+      const showArgo = config.argoMode !== "disable";
+      form.querySelectorAll("[data-sbcf-argo-field]").forEach((element) => {
+        element.hidden = !showArgo;
+        element.querySelectorAll("input, select").forEach((control) => {
+          control.disabled = !showArgo;
+        });
+      });
+
+      form.querySelectorAll("[data-sbcf-opt-field]").forEach((element) => {
+        element.hidden = !config.optimize;
+        element.querySelectorAll("input, select").forEach((control) => {
+          control.disabled = !config.optimize;
+        });
+      });
+    }
+
+    function renderErrors(errors) {
+      if (errors.length === 0) {
+        validationSummary.innerHTML = '<p class="success-message"><span aria-hidden="true">✓</span> 参数组合通过本地校验</p>';
+        return;
+      }
+      const items = errors.map((error) => `<li>${escapeHtml(error)}</li>`).join("");
+      validationSummary.innerHTML = `<div class="error-message"><strong>请修正以下参数</strong><ul>${items}</ul></div>`;
+    }
+
+    function render() {
+      const config = readForm();
+      updateVisibility(config);
+      const result = window.XiaoCommandGenerator.generateSbCfCommand(config, { singleLine: singleLineMode });
+      currentCommand = result.command;
+      output.innerHTML = highlightShell(currentCommand || "# 参数尚未通过校验，命令将在修正后生成。");
+      statusText.textContent = result.errors.length === 0 ? "命令已就绪" : `${result.errors.length} 项需要处理`;
+      copyButton.disabled = result.errors.length > 0;
+      panel.classList.toggle("has-errors", result.errors.length > 0);
+      runNoteText.innerHTML =
+        result.config.credentialMode === "env-placeholder"
+          ? "<strong>替换占位符后在 VPS 运行</strong>请将命令中的 <code>&lt;YOUR_CF_ACCOUNT_ID&gt;</code> 与 <code>&lt;YOUR_CF_API_TOKEN&gt;</code> 替换为真实值再执行；完成后把终端汇总链接复制到顶部「节点转 Clash YAML」。"
+          : "<strong>在 VPS 终端中运行</strong>粘贴执行后按提示输入 Account ID 与 API Token（输入不回显），完成后直接复制终端汇总的 5/6 条链接到顶部「节点转 Clash YAML」即可生成配置文件。";
+      renderErrors(result.errors);
+    }
+
+    function applyPreset(name) {
+      const merged = { ...SBCF_DEFAULTS, ...(SBCF_PRESETS[name] || {}) };
+      Object.entries(merged).forEach(([key, value]) => {
+        const controls = form.querySelectorAll(`[name="${key}"]`);
+        controls.forEach((control) => {
+          if (control.type === "radio") {
+            control.checked = control.value === value;
+          } else if (control.type === "checkbox") {
+            control.checked = Boolean(value);
+          } else {
+            control.value = value;
+          }
+        });
+      });
+      if (advancedDetails) {
+        advancedDetails.open = name === "minimal";
+      }
+      presetButtons.forEach((btn) => btn.classList.toggle("is-selected", btn.dataset.sbcfPreset === name));
+      render();
+      showToast("已填充示例域名，请替换为你的 Cloudflare 域名");
+    }
+
+    presetButtons.forEach((btn) => {
+      btn.addEventListener("click", () => applyPreset(btn.dataset.sbcfPreset));
+    });
+
+    form.addEventListener("input", () => {
+      presetButtons.forEach((btn) => btn.classList.remove("is-selected"));
+      render();
+    });
+    form.addEventListener("change", () => {
+      presetButtons.forEach((btn) => btn.classList.remove("is-selected"));
+      render();
+    });
+    form.addEventListener("reset", () => {
+      presetButtons.forEach((btn) => btn.classList.remove("is-selected"));
+      window.setTimeout(render);
+    });
+
+    formatToggle.addEventListener("click", () => {
+      singleLineMode = !singleLineMode;
+      formatToggle.setAttribute("aria-pressed", String(singleLineMode));
+      formatToggle.textContent = singleLineMode ? "多行" : "单行";
+      render();
+    });
+
+    copyButton.addEventListener("click", () => copyText(currentCommand, output, "sb-cf.sh 命令已复制"));
+
+    render();
+  })();
+
+  // ── 工作台 3：自建节点转 Clash YAML ─────────────────────────────────────────
   (function initYamlPanel() {
     const form = document.querySelector("#yaml-form");
     const outputPanel = document.querySelector("#yaml-output-panel");
@@ -486,5 +676,5 @@
   })();
 
   // 根据初始 Hash 激活对应工作台
-  setActiveTab(window.location.hash === "#yaml" ? "yaml" : "installer", false);
+  setActiveTab(resolveTabFromHash(window.location.hash), false);
 })();
