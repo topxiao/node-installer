@@ -1,32 +1,37 @@
 # Xiao Node Installer — Single Script
 
-Xiao Node Installer `v0.3.0` 是一个可读、独立的 Bash 单文件安装器，
+Xiao Node Installer `v0.3.1` 是一个可读、独立的 Bash 单文件安装器，
 用于在 Ubuntu/Debian VPS 上部署 VLESS Reality 和 Hysteria2。完整核心
 逻辑已经合并进 `install.sh`，安装时不下载或执行其他项目的脚本源码。
 
 完整安装、验证、客户端导入、维护、排障和卸载说明见
 [USAGE.md](USAGE.md)。
 
-## 网页命令生成器
+## 网页工具箱（命令生成与 Clash YAML 转换）
 
-仓库的 [`docs/`](docs/) 目录提供无需后端和构建步骤的静态参数配置页。网页会在
-浏览器本地校验参数、生成经过 Shell 转义的安装命令，并支持一键复制；表单数据
-不会上传或保存。
+仓库的 [`docs/`](docs/) 目录提供无需后端和构建步骤的纯静态网页，包含两个标签页：
+
+- **安装命令**（`#installer`）：在浏览器本地校验参数、支持常用部署预设与单/多行格式切换，生成经过 Shell 转义的安装命令。
+- **节点转 Clash YAML**（`#yaml`）：将 `vless://`（含 Reality）、`hy2://` / `hysteria2://`、`tuic://`、`anytls://`、`vmess://`、`trojan://`、`ss://` 及 Base64 订阅在浏览器本地转换为 Mihomo / Clash Verge Rev 标准 YAML，支持「完整配置（内置 DNS / 6 代理组 / 分流规则）」「空壳模板」「仅 proxies 列表」三种模式及可选公司内网联动。
+
+所有校验与转换均在浏览器本地完成，不会上传或保存任何参数与节点凭据。
 
 启用 GitHub Pages 时，在仓库 `Settings → Pages` 中选择 `Deploy from a branch`，
 发布源设置为 `main` 分支的 `/docs` 目录。站点地址为：
 
 ```text
 https://topxiao.github.io/node-installer/
+https://topxiao.github.io/node-installer/#yaml
 ```
 
 Xray 与 Hysteria2 二进制仍按上游设计从各自官方固定 release 下载，
 并在安装前验证官方校验文件。
 
-`v0.3.0` 包含 Hysteria2 公共证书、内置 ACME HTTP-01、ECH、HTTPS 伪装
-目标、Salamander 备用服务和 UDP 端口跳跃，并增加 Reality 安全目标自动探测、
-按协议安装/卸载以及网页命令生成器。这些能力均保持兼容默认值；不指定
-`--protocol` 时仍同时部署 Reality 和 Hysteria2。
+`v0.3.1` 在 `v0.3.0` 的 Hysteria2 公共证书、内置 ACME HTTP-01、ECH、HTTPS 伪装
+目标、Salamander 备用服务、UDP 端口跳跃、按协议安装/卸载和默认内核 BBR + `fq`
+基础上，新增网页「节点转 Clash YAML」转换器、全面安全加固与固定二进制 SHA-256，
+并将默认 Reality 目标调整为 `www.intel.com:443`、Hysteria2 默认伪装目标调整为
+`https://www.bing.com/`。不指定 `--protocol` 时仍同时部署 Reality 和 Hysteria2。
 
 ## 支持环境
 
@@ -42,7 +47,7 @@ Xray 与 Hysteria2 二进制仍按上游设计从各自官方固定 release 下�
 ```bash
 curl -fL --proto '=https' --tlsv1.2 \
   -o install.sh \
-  https://raw.githubusercontent.com/topxiao/node-installer/v0.3.0/install.sh
+  https://raw.githubusercontent.com/topxiao/node-installer/v0.3.1/install.sh
 chmod +x install.sh
 bash install.sh install
 ```
@@ -51,11 +56,11 @@ bash install.sh install
 
 ```bash
 curl -fsSL \
-  https://raw.githubusercontent.com/topxiao/node-installer/v0.3.0/install.sh |
+  https://raw.githubusercontent.com/topxiao/node-installer/v0.3.1/install.sh |
   bash -s -- install
 ```
 
-示例固定使用 `v0.3.0` tag，避免 `main` 后续变化影响已复制的安装命令。
+示例固定使用 `v0.3.1` tag，避免 `main` 后续变化影响已复制的安装命令。
 执行前建议核对发布页提供的 SHA-256。
 
 ## 安装选项
@@ -96,7 +101,7 @@ bash install.sh install --protocol hysteria2
 
 未提供 `--reality-target` 和 `--reality-sni` 时，新安装会按固定顺序探测内置候选目标，要求 TLS 1.3、ALPN `h2` 和证书 SAN 校验全部通过。已有节点继续使用 `state.json` 中记录的 Reality target，不会在 `repair` 时自动轮换。
 
-默认目标为 `www.cloudflare.com:443`。也可通过环境变量 `REALITY_TARGET_CANDIDATES` 提供以空格分隔的 `HOST:PORT` 列表进行覆盖；提供多个目标时，脚本按列表顺序探测并选择第一个通过校验的目标。
+默认目标为 `www.intel.com:443`。也可通过环境变量 `REALITY_TARGET_CANDIDATES` 提供以空格分隔的 `HOST:PORT` 列表进行覆盖；提供多个目标时，脚本按列表顺序探测并选择第一个通过校验的目标。
 
 支持的客户端输出：
 
@@ -129,7 +134,7 @@ bash install.sh install \
   --hysteria-domain node.example.com \
   --hysteria-cert-mode acme-http \
   --hysteria-acme-email admin@example.com \
-  --hysteria-masquerade-url https://www.cloudflare.com/
+  --hysteria-masquerade-url https://www.bing.com/
 ```
 
 在此基础上启用 ECH，并增加不影响主链路延迟的 Salamander 备用服务：

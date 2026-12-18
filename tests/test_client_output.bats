@@ -93,8 +93,8 @@ seed_client_state() {
   xiao_state_set_string '.reality.public_key' "fakePublicKey_-"
   xiao_state_set_string '.reality.short_id' "abcd1234abcd5678"
   xiao_state_set_number '.reality.port' "443"
-  xiao_state_set_string '.reality.sni' "www.cloudflare.com"
-  xiao_state_set_string '.reality.target' "www.cloudflare.com:443"
+  xiao_state_set_string '.reality.sni' "www.intel.com"
+  xiao_state_set_string '.reality.target' "www.intel.com:443"
   xiao_state_set_string '.reality.fingerprint' "chrome"
   xiao_state_set_string '.hysteria2.password' "fake-password"
   xiao_state_set_number '.hysteria2.port' "443"
@@ -203,6 +203,10 @@ file_mode_client() {
   run xiao_parse_install_args --hysteria-fallback salamander --no-hysteria-fallback
   [ "$status" -ne 0 ]
   run xiao_parse_install_args --hysteria-hop-ports 20000-20100 --no-hysteria-hop
+  [ "$status" -ne 0 ]
+  run xiao_parse_install_args --manage-firewall --no-firewall
+  [ "$status" -ne 0 ]
+  run xiao_parse_install_args --server-host --no-firewall
   [ "$status" -ne 0 ]
 }
 
@@ -754,4 +758,13 @@ file_mode_client() {
   if grep -E -q 'qrencode.*hysteria2-q\.png|cp .*hysteria2-q\.png' "$PROJECT_ROOT/install.sh"; then
     false
   fi
+}
+
+@test "output validation catches raw Reality private key value leaks" {
+  prepare_client_outputs
+  printf '%s\n' 'fakePrivateKey_-' >> "$XIAO_OUTPUT_DIR/install-summary.txt"
+
+  run xiao_validate_outputs
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"检测到 Reality 私钥内容"* ]]
 }

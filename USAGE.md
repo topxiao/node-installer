@@ -1,6 +1,6 @@
 # Xiao Node Installer 单文件版使用手册
 
-本文适用于 Xiao Node Installer `v0.3.0`。
+本文适用于 Xiao Node Installer `v0.3.1`。
 
 生产环境只需要一个文件：
 
@@ -52,7 +52,7 @@ Hysteria2 UDP: 443 8443 2053 2083 2087 2096
 脚本会安装以下依赖：
 
 ```text
-ca-certificates curl openssl jq iproute2 tar unzip util-linux
+ca-certificates curl openssl jq iproute2 kmod procps tar unzip util-linux
 ```
 
 `qrencode` 是可选依赖。安装失败不会影响节点运行，只会缺少 PNG 二维码。
@@ -149,6 +149,10 @@ bash ./install.sh install
 ```text
 Xiao Node Installer 安装完成
 
+系统网络
+拥塞控制：bbr
+默认队列：fq
+
 Reality
 状态：active
 端口：443/TCP
@@ -158,7 +162,7 @@ Hysteria2
 端口：443/UDP
 证书模式：self-signed
 TLS 域名：xiao.local
-HTTPS 伪装：https://www.cloudflare.com/
+HTTPS 伪装：https://www.bing.com/
 ECH：false
 
 再次查看：
@@ -188,11 +192,11 @@ unit，并重新启动原服务。二进制可能已经升级到新固定版本�
 
 ```bash
 curl -fsSL \
-  'https://raw.githubusercontent.com/topxiao/node-installer/v0.3.0/install.sh' |
+  'https://raw.githubusercontent.com/topxiao/node-installer/v0.3.1/install.sh' |
   bash -s -- install
 ```
 
-示例固定使用已经发布的 `v0.3.0` tag。不要引用不存在的 tag；更稳妥的方式
+示例固定使用已经发布的 `v0.3.1` tag。不要引用不存在的 tag；更稳妥的方式
 是先下载、核对发布哈希，再本地执行。
 
 ## 6. 安装参数
@@ -263,7 +267,7 @@ bash ./install.sh install \
 - ALPN 协商结果为 `h2`。
 - 目标证书 SAN 覆盖对应 SNI。
 
-默认目标为 `www.cloudflare.com:443`。已有 Reality 节点会继续使用
+默认目标为 `www.intel.com:443`。已有 Reality 节点会继续使用
 `state.json` 中记录的目标，`repair` 不会自动轮换。可以通过环境变量
 `REALITY_TARGET_CANDIDATES` 覆盖默认目标；多个目标使用空格分隔，并按顺序探测。
 
@@ -295,7 +299,7 @@ bash ./install.sh install \
 证书模式：self-signed
 TLS SNI： xiao.local
 主链路：  标准 QUIC/HTTP/3 外观
-伪装目标：https://www.cloudflare.com/
+伪装目标：https://www.bing.com/
 ```
 
 自签名模式依靠 `insecure=1` 与证书指纹/SPKI pin 组合生成客户端配置。
@@ -310,7 +314,7 @@ bash ./install.sh install \
   --hysteria-domain node.example.com \
   --hysteria-cert-mode acme-http \
   --hysteria-acme-email admin@example.com \
-  --hysteria-masquerade-url https://www.cloudflare.com/
+  --hysteria-masquerade-url https://www.bing.com/
 ```
 
 要求和预期结果：
@@ -445,6 +449,9 @@ bash ./install.sh install --manage-firewall
 bash ./install.sh install --no-firewall
 ```
 
+预期结果：不修改主机防火墙，并提示手动放行实际 TCP、UDP 端口。该参数也
+不会修改云防火墙。
+
 ### 内核 BBR + `fq`
 
 安装和修复默认加载内核 BBR，并写入独立的托管配置：
@@ -457,9 +464,6 @@ bash ./install.sh install --no-firewall
 `net.core.default_qdisc=fq`。脚本会在 `state.json` 中记录修改前的两个值；
 首次安装失败或完整卸载时删除托管文件并恢复原值。若同名配置文件已存在但不在
 Xiao 状态中，脚本会拒绝覆盖。只卸载单个协议时保留该配置。
-
-预期结果：不修改主机防火墙，并提示手动放行实际 TCP、UDP 端口。该参数也
-不会修改云防火墙。
 
 ### `--force-replace`
 
@@ -493,6 +497,8 @@ xiao status
 ```text
 Xiao Node Installer 状态
 
+TCP congestion control: bbr
+Default qdisc: fq
 Reality service: active
 Reality port: 443/TCP
 Hysteria2 service: active

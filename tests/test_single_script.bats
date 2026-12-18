@@ -41,7 +41,7 @@ setup() {
     printf "%s\n" "$count"
   ' _ "$SCRIPT"
   [ "$status" -eq 0 ]
-  [ "$output" -eq 172 ]
+  [ "$output" -eq 181 ]
 }
 
 @test "managed runtime is self-contained and executable" {
@@ -71,7 +71,7 @@ setup() {
       wc -l
   ' _ "$SCRIPT" "$runtime"
   [ "$status" -eq 0 ]
-  [ "$output" -eq 172 ]
+  [ "$output" -eq 181 ]
 }
 
 @test "Reality target candidates are probed in deterministic order" {
@@ -97,7 +97,7 @@ setup() {
   grep -Fq -- '-tls1_3 -alpn h2' <<<"$probe_body"
   grep -Fq "ALPN protocol: h2" <<<"$probe_body"
   grep -Fq 'REALITY_TARGET_CANDIDATES=' "$SCRIPT"
-  [ "$(grep -Fc 'REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-www.cloudflare.com:443}"' "$SCRIPT")" -eq 2 ]
+  [ "$(grep -Fc 'REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-www.intel.com:443}"' "$SCRIPT")" -eq 2 ]
   run grep -Fq 'REALITY_DEFAULT_TARGET=' "$SCRIPT"
   [ "$status" -ne 0 ]
   run grep -Fq 'REALITY_DEFAULT_SNI=' "$SCRIPT"
@@ -201,4 +201,53 @@ setup() {
   grep -Fq 'kittui-mobile-xray.service' "$SCRIPT"
   grep -Fq 'kittui-mobile-hysteria2.service' "$SCRIPT"
   [ "$(grep -Eic 'kittui|kit[[:space:]]*tui' "$SCRIPT")" -eq 4 ]
+}
+
+@test "IPv4 validator rejects leading zeros without octal arithmetic failure" {
+  run bash -c '
+    source "$1"
+    xiao_is_ipv4 "192.168.1.1"
+    ! xiao_is_ipv4 "1.2.08.4"
+    ! xiao_is_ipv4 "010.0.0.1"
+    ! xiao_is_ipv4 "256.0.0.1"
+  ' _ "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "service existence check does not false-positive on empty list-unit-files exit 0" {
+  run bash -c '
+    source "$1"
+    systemctl() {
+      if [[ "$1" == "list-unit-files" ]]; then
+        return 0
+      fi
+      return 1
+    }
+    ! xiao_service_exists nonexistent.service
+  ' _ "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "UFW check matches exact allow-anywhere rules instead of port substrings" {
+  run bash -c '
+    export XIAO_ROOT="$2"
+    source "$1"
+    xiao_require_permission_scope() { :; }
+    xiao_state_init
+    xiao_firewall_detect() { printf "ufw\n"; }
+    allowed_file="$2/ufw-allowed"
+    ufw() {
+      if [[ "$1" == "status" ]]; then
+        printf "[ 1] 8443/tcp                   ALLOW IN    Anywhere\n"
+        printf "[ 2] 443/tcp                    DENY IN     Anywhere\n"
+        return 0
+      fi
+      if [[ "$1" == "allow" ]]; then
+        printf "%s\n" "$2" >> "$allowed_file"
+      fi
+    }
+    xiao_firewall_apply_port 443 tcp "Xiao Reality" auto
+    grep -Fxq "443/tcp" "$allowed_file"
+  ' _ "$SCRIPT" "$BATS_TEST_TMPDIR/ufw-root"
+  [ "$status" -eq 0 ]
 }

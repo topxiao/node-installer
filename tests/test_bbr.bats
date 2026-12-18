@@ -80,3 +80,14 @@ setup() {
   [ "$(cat "$XIAO_SYSCTL_CONFIG")" = "existing" ]
   [ "$(jq -r '.network.bbr.owned' "$XIAO_STATE_FILE")" = "false" ]
 }
+
+@test "unsupported kernel leaves bbr owned false and writes no sysctl file" {
+  # shellcheck disable=SC2317,SC2329
+  xiao_bbr_available() { return 1; }
+
+  run xiao_enable_bbr
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$XIAO_SYSCTL_CONFIG" ]
+  [ "$(jq -r '.network.bbr.owned' "$XIAO_STATE_FILE")" = "false" ]
+}

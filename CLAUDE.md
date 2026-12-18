@@ -42,7 +42,7 @@
 bash -n install.sh
 bash tests/validate_static.sh
 bats tests/*.bats
-node --test tests/command-generator.test.mjs
+node --test tests/command-generator.test.mjs tests/node-converter.test.mjs
 ```
 
 网页改动还需在本地静态服务器中检查桌面和移动端布局、参数联动、错误提示及复制按钮。

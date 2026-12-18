@@ -3,136 +3,185 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="配置 Xiao Node Installer 参数并生成可复制的安装命令。">
-    <meta name="theme-color" content="#17364a">
-    <title>Xiao 安装命令生成器</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'self'">
+    <meta name="description" content="Xiao 节点工具箱：在浏览器本地生成 Xiao Node Installer 安装命令，并将自建节点链接转换为 Clash / Mihomo 标准 YAML。">
+    <meta name="theme-color" content="#0f1722">
+    <title>Xiao 节点工具箱 · 安装命令与 Clash YAML 转换</title>
     <link rel="stylesheet" href="./assets/styles.css">
   </head>
   <body>
-    <a class="skip-link" href="#config-form">跳到参数配置</a>
+    <a class="skip-link" href="#main-content">跳到主工作区</a>
 
     <header class="site-header">
-      <a class="brand" href="./" aria-label="Xiao 命令生成器首页">
-        <span class="brand-mark" aria-hidden="true">X</span>
-        <span>
-          <strong>Xiao</strong>
-          <small>command composer</small>
-        </span>
-      </a>
-      <a class="repo-link" href="https://github.com/topxiao/node-installer">查看源码 <span aria-hidden="true">↗</span></a>
+      <div class="header-inner">
+        <a class="brand" href="./" aria-label="Xiao 节点工具箱首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 5l14 14M19 5L5 19" />
+            </svg>
+          </span>
+          <span class="brand-text">
+            <strong>Xiao</strong>
+            <small>Node Toolkit</small>
+          </span>
+        </a>
+
+        <nav class="tool-tabs" role="tablist" aria-label="工具切换">
+          <button
+            id="tab-installer"
+            class="tool-tab is-active"
+            type="button"
+            role="tab"
+            tabindex="0"
+            aria-selected="true"
+            aria-controls="panel-installer"
+            data-tab="installer"
+          >
+            <svg class="tab-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="4 17 10 11 4 5" />
+              <line x1="12" y1="19" x2="20" y2="19" />
+            </svg>
+            <span>安装命令</span>
+          </button>
+          <button
+            id="tab-yaml"
+            class="tool-tab"
+            type="button"
+            role="tab"
+            tabindex="-1"
+            aria-selected="false"
+            aria-controls="panel-yaml"
+            data-tab="yaml"
+          >
+            <svg class="tab-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="16 18 22 12 16 6" />
+              <polyline points="8 6 2 12 8 18" />
+            </svg>
+            <span>节点转 Clash YAML</span>
+          </button>
+        </nav>
+
+        <a class="repo-link" href="https://github.com/topxiao/node-installer" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.38 6.84 9.74.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z" />
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
     </header>
 
-    <main>
-<!--      <section class="intro" aria-labelledby="page-title">-->
-<!--        <p class="eyebrow">Ubuntu / Debian · root 权限</p>-->
-<!--        <h1 id="page-title">把安装参数整理成<br><span>一条可靠的命令。</span></h1>-->
-<!--        <p class="intro-copy">选择协议和可选能力，右侧会实时生成命令。所有处理都在浏览器本地完成，不会上传配置。</p>-->
-<!--      </section>-->
-
-      <div class="workspace">
+    <main id="main-content">
+      <!-- 工作台 1：安装命令生成器 -->
+      <div id="panel-installer" class="workspace" role="tabpanel" aria-labelledby="tab-installer">
         <form id="config-form" class="config-panel" novalidate>
           <div class="panel-heading">
             <div>
-              <p class="panel-kicker">CONFIG</p>
-              <h2>安装参数</h2>
+              <h1>安装参数</h1>
+              <p class="panel-sub">配置协议、证书与网络策略，右侧实时生成经 Shell 安全转义的 VPS 安装命令。</p>
             </div>
             <button class="text-button" type="reset">恢复默认</button>
           </div>
 
+          <div class="preset-bar" role="group" aria-label="常用部署预设">
+            <span class="preset-label">快速预设</span>
+            <button class="preset-chip" type="button" data-preset="default">默认双协议</button>
+            <button class="preset-chip" type="button" data-preset="reality-only">仅 Reality</button>
+            <button class="preset-chip" type="button" data-preset="acme">自有域名 ACME</button>
+            <button class="preset-chip" type="button" data-preset="resilient">ACME + ECH + 端口跳跃</button>
+          </div>
+
           <section class="form-section" aria-labelledby="base-title">
             <div class="section-heading">
-              <span class="section-index">01</span>
-              <div>
-                <h3 id="base-title">基础设置</h3>
-                <p>决定安装来源、协议和客户端输出。</p>
-              </div>
+              <h2 id="base-title">基础设置</h2>
+              <p>选择脚本版本、部署协议与安装后终端展示格式。</p>
             </div>
 
             <div class="field-grid">
               <label class="field">
                 <span>脚本版本</span>
-                <select name="version">
-                  <option value="v0.3.0">v0.3.0（稳定版）</option>
-                  <option value="main">main（开发版）</option>
-                </select>
+                <span class="select-wrap">
+                  <select name="version">
+                    <option value="v0.3.1">v0.3.1（稳定版）</option>
+                    <option value="main">main（开发版）</option>
+                  </select>
+                </span>
                 <small>稳定版锁定行为；main 会随仓库更新。</small>
+              </label>
+
+              <label class="field">
+                <span>展示客户端</span>
+                <span class="select-wrap">
+                  <select name="client">
+                    <option value="">自动（非交互默认 Shadowrocket）</option>
+                    <option value="shadowrocket">Shadowrocket</option>
+                    <option value="v2rayn">v2rayN</option>
+                    <option value="v2rayng">v2rayNG</option>
+                    <option value="mihomo">Mihomo</option>
+                    <option value="sing-box">sing-box</option>
+                    <option value="all">全部</option>
+                    <option value="skip">不在终端展示</option>
+                  </select>
+                </span>
+                <small>仅控制安装结束时的终端展示，不影响生成文件。</small>
               </label>
 
               <fieldset class="field field-wide segmented-field">
                 <legend>安装协议</legend>
                 <div class="segmented-control">
-                  <label><input type="radio" name="protocol" value="all" checked><span>全部</span></label>
-                  <label><input type="radio" name="protocol" value="reality"><span>Reality</span></label>
-                  <label><input type="radio" name="protocol" value="hysteria2"><span>Hysteria2</span></label>
+                  <label><input type="radio" name="protocol" value="all" checked><span>全部（Reality + Hysteria2）</span></label>
+                  <label><input type="radio" name="protocol" value="reality"><span>仅 Reality</span></label>
+                  <label><input type="radio" name="protocol" value="hysteria2"><span>仅 Hysteria2</span></label>
                 </div>
               </fieldset>
 
-              <label class="field">
+              <label class="field field-wide">
                 <span>服务器地址 <em>可选</em></span>
-                <input name="serverHost" type="text" inputmode="url" placeholder="node.example.com" autocomplete="off">
-                <small>写入客户端配置的 IPv4、IPv6 或域名。</small>
-              </label>
-
-              <label class="field">
-                <span>展示客户端</span>
-                <select name="client">
-                  <option value="">自动（非交互默认 Shadowrocket）</option>
-                  <option value="shadowrocket">Shadowrocket</option>
-                  <option value="v2rayn">v2rayN</option>
-                  <option value="v2rayng">v2rayNG</option>
-                  <option value="mihomo">Mihomo</option>
-                  <option value="sing-box">sing-box</option>
-                  <option value="all">全部</option>
-                  <option value="skip">不在终端展示</option>
-                </select>
+                <input name="serverHost" type="text" inputmode="url" placeholder="node.example.com 或 203.0.113.10" autocomplete="off">
+                <small>写入客户端配置的 IPv4、IPv6 或域名；留空则自动探测公网 IP。</small>
               </label>
             </div>
           </section>
 
           <section class="form-section protocol-section" data-protocol-section="reality" aria-labelledby="reality-title">
             <div class="section-heading">
-              <span class="section-index">02</span>
-              <div>
-                <h3 id="reality-title">Reality</h3>
-                <p>留空时由安装器自动探测合适目标。</p>
-              </div>
+              <h2 id="reality-title">VLESS Reality</h2>
+              <p>留空时由安装器自动探测合适目标（默认优先 www.intel.com）。</p>
             </div>
             <div class="field-grid">
               <label class="field">
                 <span>Reality target <em>成对填写</em></span>
-                <input name="realityTarget" type="text" placeholder="www.cloudflare.com:443" autocomplete="off">
+                <input name="realityTarget" type="text" placeholder="www.intel.com:443" autocomplete="off">
               </label>
               <label class="field">
                 <span>Reality SNI <em>成对填写</em></span>
-                <input name="realitySni" type="text" placeholder="www.cloudflare.com" autocomplete="off">
+                <input name="realitySni" type="text" placeholder="www.intel.com" autocomplete="off">
               </label>
             </div>
           </section>
 
           <section class="form-section protocol-section" data-protocol-section="hysteria2" aria-labelledby="hysteria-title">
             <div class="section-heading">
-              <span class="section-index">03</span>
-              <div>
-                <h3 id="hysteria-title">Hysteria2 主链路</h3>
-                <p>配置证书、服务端口和 HTTPS 伪装。</p>
-              </div>
+              <h2 id="hysteria-title">Hysteria2 主链路</h2>
+              <p>配置 TLS 证书、监听 UDP 端口与 HTTPS 伪装站点。</p>
             </div>
             <div class="field-grid">
               <label class="field">
-                <span>域名 <em>公共证书时必填</em></span>
-                <input name="hysteriaDomain" type="text" placeholder="node.example.com" autocomplete="off">
+                <span>证书模式</span>
+                <span class="select-wrap">
+                  <select name="certMode">
+                    <option value="self-signed">自签名（默认）</option>
+                    <option value="acme-http">ACME HTTP-01</option>
+                    <option value="custom">已有证书</option>
+                  </select>
+                </span>
               </label>
               <label class="field">
                 <span>UDP 端口 <em>可选</em></span>
                 <input name="hysteriaPort" type="number" inputmode="numeric" min="1" max="65535" placeholder="443">
               </label>
               <label class="field">
-                <span>证书模式</span>
-                <select name="certMode">
-                  <option value="self-signed">自签名（默认）</option>
-                  <option value="acme-http">ACME HTTP-01</option>
-                  <option value="custom">已有证书</option>
-                </select>
+                <span>域名 <em>公共证书时必填</em></span>
+                <input name="hysteriaDomain" type="text" placeholder="node.example.com" autocomplete="off">
               </label>
               <label class="field conditional-field" data-cert-field="acme-http">
                 <span>ACME 邮箱 <em>必填</em></span>
@@ -148,25 +197,35 @@
               </label>
               <label class="field field-wide">
                 <span>HTTPS 伪装目标 <em>可选</em></span>
-                <input name="masqueradeUrl" type="url" placeholder="https://www.cloudflare.com/" autocomplete="off">
+                <input name="masqueradeUrl" type="url" placeholder="https://www.bing.com/" autocomplete="off">
               </label>
             </div>
           </section>
 
           <details class="advanced-section protocol-section" data-protocol-section="hysteria2">
             <summary>
-              <span><strong>高级网络选项</strong><small>ECH、备用服务与端口跳跃</small></span>
-              <span class="summary-action" aria-hidden="true">展开</span>
+              <span class="summary-text">
+                <strong>高级网络选项</strong>
+                <small>ECH 加密 SNI、Salamander 备用服务与 UDP 端口跳跃</small>
+              </span>
+              <span class="summary-badge">
+                <span class="summary-action">展开</span>
+                <svg class="summary-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </span>
             </summary>
             <div class="advanced-body">
               <div class="field-grid">
                 <label class="field">
                   <span>ECH 状态</span>
-                  <select name="echMode">
-                    <option value="preserve">保持默认或现状</option>
-                    <option value="enable">启用 ECH</option>
-                    <option value="disable">明确关闭 ECH</option>
-                  </select>
+                  <span class="select-wrap">
+                    <select name="echMode">
+                      <option value="preserve">保持默认或现状</option>
+                      <option value="enable">启用 ECH</option>
+                      <option value="disable">明确关闭 ECH</option>
+                    </select>
+                  </span>
                 </label>
                 <label class="field conditional-field" data-ech-field="enable">
                   <span>ECH public name <em>必填</em></span>
@@ -174,11 +233,13 @@
                 </label>
                 <label class="field">
                   <span>Salamander 备用服务</span>
-                  <select name="fallbackMode">
-                    <option value="preserve">保持默认或现状</option>
-                    <option value="enable">启用备用服务</option>
-                    <option value="disable">明确关闭备用服务</option>
-                  </select>
+                  <span class="select-wrap">
+                    <select name="fallbackMode">
+                      <option value="preserve">保持默认或现状</option>
+                      <option value="enable">启用备用服务</option>
+                      <option value="disable">明确关闭备用服务</option>
+                    </select>
+                  </span>
                 </label>
                 <label class="field conditional-field" data-fallback-field="enable">
                   <span>备用 UDP 端口 <em>可选</em></span>
@@ -187,7 +248,7 @@
                 <label class="field conditional-field" data-fallback-field="enable">
                   <span>跳跃端口范围 <em>可选</em></span>
                   <input name="hopPorts" type="text" inputmode="numeric" placeholder="20000-20100" autocomplete="off">
-                  <small>最多连续 1000 个 UDP 端口。</small>
+                  <small>最多连续 1000 个 UDP 端口，且起始小于结束。</small>
                 </label>
                 <label class="check-field conditional-field" data-fallback-field="enable">
                   <input name="disableHop" type="checkbox">
@@ -197,26 +258,25 @@
             </div>
           </details>
 
-          <section class="form-section" aria-labelledby="system-title">
+          <section class="form-section form-section-last" aria-labelledby="system-title">
             <div class="section-heading">
-              <span class="section-index">04</span>
-              <div>
-                <h3 id="system-title">系统行为</h3>
-                <p>控制防火墙处理和冲突替换。</p>
-              </div>
+              <h2 id="system-title">系统行为</h2>
+              <p>控制本机防火墙策略与已有服务冲突处理。</p>
             </div>
             <div class="field-grid">
               <label class="field">
                 <span>主机防火墙</span>
-                <select name="firewall">
-                  <option value="">脚本默认行为</option>
-                  <option value="manage">明确自动管理</option>
-                  <option value="none">不修改防火墙</option>
-                </select>
+                <span class="select-wrap">
+                  <select name="firewall">
+                    <option value="">脚本默认行为</option>
+                    <option value="manage">明确自动管理</option>
+                    <option value="none">不修改防火墙</option>
+                  </select>
+                </span>
               </label>
               <label class="check-field warning-check">
                 <input name="forceReplace" type="checkbox">
-                <span><strong>处理已有服务冲突</strong><small>生成 <code>--force-replace</code>，仅在理解备份和替换行为后启用。</small></span>
+                <span><strong>处理已有服务冲突</strong><small>生成 <code>--force-replace</code>，仅在确认备份与替换行为后启用。</small></span>
               </label>
             </div>
           </section>
@@ -224,40 +284,220 @@
 
         <aside class="command-panel" aria-labelledby="command-title">
           <div class="command-status">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="status-text">命令已就绪</span>
-            <span class="version-badge" id="version-badge">v0.3.0</span>
+            <span class="status-pill">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="status-text">命令已就绪</span>
+            </span>
+            <span class="version-badge" id="version-badge">v0.3.1</span>
           </div>
+
           <div class="command-heading">
-            <div>
-              <p class="panel-kicker">OUTPUT</p>
-              <h2 id="command-title">安装命令</h2>
+            <h2 id="command-title">安装命令</h2>
+            <div class="output-actions">
+              <button id="format-toggle" class="ghost-button" type="button" aria-pressed="false" title="切换多行或单行命令">单行</button>
+              <button id="copy-button" class="copy-button" type="button">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span>复制命令</span>
+              </button>
             </div>
-            <button id="copy-button" class="copy-button" type="button">
-              <span aria-hidden="true">⧉</span> 复制命令
-            </button>
           </div>
+
           <div class="terminal" role="region" aria-label="生成的 Shell 命令" tabindex="0">
-            <div class="terminal-rail" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="terminal-rail">
+              <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="terminal-caption">bash · root</span>
+            </div>
             <pre><code id="command-output"></code></pre>
           </div>
+
           <div id="validation-summary" class="validation-summary" aria-live="polite"></div>
+
           <div class="run-note">
-            <span aria-hidden="true">⌁</span>
-            <p><strong>在 VPS 终端中运行</strong>命令使用 <code>sudo</code> 获取 root 权限，并从 GitHub 下载固定版本脚本。</p>
+            <span class="run-note-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5" />
+                <line x1="12" y1="19" x2="20" y2="19" />
+              </svg>
+            </span>
+            <p><strong>在 VPS 终端中运行</strong>命令通过 <code>sudo</code> 获取 root 权限并拉取指定版本脚本。部署完成后可切换到顶部「节点转 Clash YAML」整理客户端配置。</p>
           </div>
-          <p class="privacy-note">页面不执行命令，不保存参数，也不发送任何表单数据。</p>
+          <p class="privacy-note">全部校验与命令拼装均在本地浏览器完成，不发送网络请求。</p>
+        </aside>
+      </div>
+
+      <!-- 工作台 2：自建节点转 Clash / Mihomo YAML -->
+      <div id="panel-yaml" class="workspace" role="tabpanel" aria-labelledby="tab-yaml" hidden>
+        <form id="yaml-form" class="config-panel" novalidate>
+          <div class="panel-heading">
+            <div>
+              <h1>节点转 Clash YAML</h1>
+              <p class="panel-sub">粘贴节点分享链接或 Base64 订阅，在浏览器本地实时生成 Mihomo / Clash Verge Rev 配置。</p>
+            </div>
+            <div class="inline-actions">
+              <button id="yaml-sample" class="text-button" type="button">填入示例</button>
+              <button id="yaml-clear" class="text-button" type="button">清空</button>
+            </div>
+          </div>
+
+          <section class="form-section" aria-labelledby="yaml-input-title">
+            <div class="section-heading">
+              <h2 id="yaml-input-title">节点链接或订阅</h2>
+              <p>支持 VLESS (Reality/TLS/WS/gRPC)、Hysteria2（含端口跳跃与 ECH）、TUIC v5、AnyTLS、VMess、Trojan、SS 及 Base64 订阅。</p>
+            </div>
+
+            <label class="field field-wide">
+              <span class="sr-only">节点链接输入</span>
+              <textarea
+                id="yaml-input"
+                name="rawNodes"
+                class="code-textarea"
+                rows="8"
+                spellcheck="false"
+                placeholder="每行粘贴一条节点链接，或直接粘贴 Base64 订阅文本：&#10;vless://uuid@server:443?security=reality&sni=www.intel.com&fp=chrome&pbk=...&sid=...&flow=xtls-rprx-vision#Reality&#10;hy2://password@server:443?sni=xiao.local&insecure=1#Hysteria2&#10;tuic://uuid:password@server:9443?congestion_control=bbr&alpn=h3#TUIC-v5&#10;anytls://password@server:7443?sni=example.com#AnyTLS&#10;vmess://eyJ2IjoiMiIs..."
+              ></textarea>
+            </label>
+          </section>
+
+          <section class="form-section" aria-labelledby="yaml-options-title">
+            <div class="section-heading">
+              <h2 id="yaml-options-title">输出方式与节点选项</h2>
+              <p>「完整配置」自带 6 代理组、DNS 与分流规则，导入客户端即可直接使用。</p>
+            </div>
+
+            <div class="field-grid">
+              <fieldset class="field field-wide segmented-field">
+                <legend>输出格式</legend>
+                <div class="segmented-control">
+                  <label><input type="radio" name="mode" value="complete" checked><span>完整配置</span></label>
+                  <label><input type="radio" name="mode" value="shell"><span>空壳模板</span></label>
+                  <label><input type="radio" name="mode" value="proxies"><span>仅 proxies</span></label>
+                </div>
+                <small id="yaml-mode-desc">内置 DNS、Sniffer、TUN、6 个代理组与 27 条分流规则，无需再配全局扩展脚本。</small>
+              </fieldset>
+
+              <label class="check-field">
+                <input name="forceUdp" type="checkbox" checked>
+                <span><strong>强制 udp: true</strong><small>确保所有节点开启 UDP 转发。</small></span>
+              </label>
+
+              <label class="check-field">
+                <input name="dedupeNames" type="checkbox" checked>
+                <span><strong>重名自动加序号</strong><small>避免节点重名导致内核加载报错。</small></span>
+              </label>
+
+              <label class="check-field field-wide">
+                <input name="forceInsecure" type="checkbox">
+                <span><strong>强制跳过证书校验</strong><small>为 TLS 节点统一写入 <code>skip-cert-verify: true</code>；仅在自签证书报 x509 错误且链接漏带 <code>insecure=1</code> 时启用。</small></span>
+              </label>
+            </div>
+          </section>
+
+          <details id="yaml-advanced" class="advanced-section">
+            <summary>
+              <span class="summary-text">
+                <strong>完整配置附加项</strong>
+                <small>公司内网直连与 DNS、自定义前置规则、通用客户端基础端口</small>
+              </span>
+              <span class="summary-badge">
+                <span class="summary-action">展开</span>
+                <svg class="summary-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </span>
+            </summary>
+            <div class="advanced-body">
+              <div class="field-grid">
+                <label class="field">
+                  <span>公司内网域名 <em>逗号分隔</em></span>
+                  <input name="corpDomains" type="text" placeholder="corp.example.com, internal.local" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span>公司内网 DNS IP <em>逗号分隔</em></span>
+                  <input name="corpDns" type="text" placeholder="10.1.1.53" autocomplete="off">
+                </label>
+                <label class="field field-wide">
+                  <span>公司内网网段 CIDR <em>逗号分隔</em></span>
+                  <input name="corpCidrs" type="text" placeholder="10.1.0.0/16, 172.16.0.0/12" autocomplete="off">
+                </label>
+                <label class="field field-wide">
+                  <span>自定义前置规则 <em>每行一条</em></span>
+                  <textarea name="customRules" class="code-textarea code-textarea-sm" rows="3" spellcheck="false" placeholder="DOMAIN-SUFFIX,my-service.com,AI"></textarea>
+                  <small>插在公司内网规则之后、基础分流之前。</small>
+                </label>
+                <label class="check-field">
+                  <input name="includeDirectProcesses" type="checkbox" checked>
+                  <span><strong>桌面进程直连</strong><small>EasyConnect 与 BT 下载工具直连（手机/路由器端可取消）。</small></span>
+                </label>
+                <label class="check-field">
+                  <input name="includeBasePorts" type="checkbox">
+                  <span><strong>写入基础端口</strong><small>添加 <code>mixed-port: 7890</code> 等（Clash Verge Rev 建议不勾选）。</small></span>
+                </label>
+              </div>
+            </div>
+          </details>
+        </form>
+
+        <aside id="yaml-output-panel" class="command-panel" aria-labelledby="yaml-output-title">
+          <div class="command-status">
+            <span class="status-pill">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="yaml-status-text">等待输入节点链接</span>
+            </span>
+            <span class="version-badge" id="yaml-summary-badge">Mihomo YAML</span>
+          </div>
+
+          <div class="command-heading">
+            <h2 id="yaml-output-title">配置输出</h2>
+            <div class="output-actions">
+              <button id="yaml-download-button" class="ghost-button" type="button" disabled>下载 xiao-clash.yaml</button>
+              <button id="yaml-copy-button" class="copy-button" type="button" disabled>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span>复制 YAML</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="yaml-meta-bar" class="meta-bar" aria-live="polite"></div>
+
+          <div class="terminal terminal-yaml" role="region" aria-label="生成的 Clash YAML 配置" tabindex="0">
+            <div class="terminal-rail">
+              <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="terminal-caption">yaml · mihomo</span>
+            </div>
+            <pre><code id="yaml-output"></code></pre>
+          </div>
+
+          <div id="yaml-validation-summary" class="validation-summary" aria-live="polite"></div>
+
+          <div class="run-note">
+            <span class="run-note-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+            </span>
+            <p id="yaml-usage-note"><strong>直接导入客户端</strong>下载 <code>xiao-clash.yaml</code> 后导入 Clash Verge Rev / FlClash / Mihomo Party 即可运行；若 Verge 中启用了全局扩展脚本，请改用「空壳模板」避免重复覆写。</p>
+          </div>
+          <p class="privacy-note">节点密码、UUID 与域名仅在本地内存中解析，不发送任何网络请求。</p>
         </aside>
       </div>
     </main>
 
     <footer>
-      <span>Xiao Node Installer</span>
-      <span>Static by design · GitHub Pages ready</span>
+      <span>Xiao Node Toolkit</span>
+      <span>100% 本地静态运行 · 零后端 · 零数据上传</span>
     </footer>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="./assets/command-generator.js"></script>
+    <script src="./assets/node-converter.js"></script>
     <script src="./assets/app.js"></script>
   </body>
 </html>

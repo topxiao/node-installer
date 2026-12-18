@@ -207,3 +207,26 @@ mock_install_prerequisites() {
   [ -s "$XIAO_STATE_FILE" ]
   [[ "$output" == *"已恢复安装前"* ]]
 }
+
+@test "backup restore rejects unsafe paths and failed cleanup preserves backups" {
+  mkdir -p "$XIAO_BACKUP_DIR" "$XIAO_BIN_DIR"
+  printf 'important-backup\n' > "$XIAO_BACKUP_DIR/fake-backup"
+  jq -n --arg root "$XIAO_ROOT" --arg backup "$XIAO_BACKUP_DIR/fake-backup" '{
+    root:$root,
+    force_replace:true,
+    firewall:{created_rules:[],hop:{owned:false}},
+    network:{bbr:{owned:false}},
+    users:{created:[]},
+    backups:[{source:"/",backup:$backup,created_at:"20260101-000000"}]
+  }' > "$XIAO_STATE_FILE"
+
+  run xiao_restore_backups
+  [ "$status" -ne 0 ]
+
+  # shellcheck disable=SC2317,SC2329
+  systemctl() { return 0; }
+  run xiao_cleanup_failed_install
+  [ "$status" -eq 0 ]
+  [ -s "$XIAO_BACKUP_DIR/fake-backup" ]
+  [ ! -e "$XIAO_BIN_DIR" ]
+}

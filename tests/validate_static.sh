@@ -16,7 +16,7 @@ fi
 
 actual_functions="$(
   sed -nE 's/^(xiao_[A-Za-z0-9_]+)\(\).*/\1/p' "$SCRIPT" |
-    grep -vE '^xiao_(bbr_available|cleanup_failed_install|emit_runtime_script|enable_bbr|require_existing_state|require_repairable_state|require_sysctl_scope|restore_bbr|sysctl_set|validate_bbr)$' |
+    grep -vE '^xiao_(acquire_lock|bbr_available|cleanup_failed_install|emit_runtime_script|enable_bbr|require_existing_state|require_repairable_state|require_sysctl_scope|restore_bbr|state_write_atomic|sysctl_set|validate_bbr|write_unit_file)$' |
     LC_ALL=C sort -u
 )"
 expected_functions="$(LC_ALL=C sort -u "$EXPECTED_FUNCTIONS")"
@@ -81,12 +81,26 @@ for forbidden in \
 done
 
 grep -Fq 'XRAY_VERSION="${XRAY_VERSION:-v26.3.27}"' "$SCRIPT"
+grep -Fq 'XRAY_AMD64_SHA256=' "$SCRIPT"
+grep -Fq 'XRAY_ARM64_SHA256=' "$SCRIPT"
 grep -Fq 'HYSTERIA_VERSION="${HYSTERIA_VERSION:-app/v2.10.0}"' "$SCRIPT"
+grep -Fq 'HYSTERIA_AMD64_SHA256=' "$SCRIPT"
+grep -Fq 'HYSTERIA_ARM64_SHA256=' "$SCRIPT"
 grep -Fq 'SING_BOX_ECH_VERSION="${SING_BOX_ECH_VERSION:-1.13.12}"' "$SCRIPT"
+grep -Fq 'REALITY_TARGET_CANDIDATES="${REALITY_TARGET_CANDIDATES:-www.intel.com:443}"' "$SCRIPT"
+grep -Fq 'HYSTERIA_DEFAULT_MASQUERADE_URL="https://www.bing.com/"' "$SCRIPT"
 grep -Fq 'xiao_verify_sha256' "$SCRIPT"
 grep -Fq 'binary_sha256' "$SCRIPT"
+
+top_constants="$(sed -n '/^# --- upstream: lib\/constants.sh ---/,/^# --- upstream: lib\/log.sh ---/p' "$SCRIPT" | grep -E '^[A-Z0-9_]+=')"
+embedded_constants="$(sed -n "/^    cat <<'XIAO_RUNTIME_HEADER'/,/^XIAO_RUNTIME_HEADER$/p" "$SCRIPT" | grep -E '^[A-Z0-9_]+=')"
+if [[ "$top_constants" != "$embedded_constants" ]]; then
+  printf 'Top-level constants and embedded runtime constants have drifted.\n' >&2
+  diff -u <(printf '%s\n' "$top_constants") <(printf '%s\n' "$embedded_constants") || true
+  exit 1
+fi
 grep -Fq 'XIAO_NAME="Xiao Node Installer"' "$SCRIPT"
-grep -Fq 'XIAO_VERSION="${XIAO_VERSION:-0.3.0}"' "$SCRIPT"
+grep -Fq 'XIAO_VERSION="${XIAO_VERSION:-0.3.1}"' "$SCRIPT"
 grep -Fq 'XIAO_ROOT="${XIAO_ROOT:-/opt/xiao}"' "$SCRIPT"
 grep -Fq 'XIAO_COMMAND="/usr/local/bin/xiao"' "$SCRIPT"
 grep -Fq 'XIAO_XRAY_SERVICE="xiao-xray.service"' "$SCRIPT"
