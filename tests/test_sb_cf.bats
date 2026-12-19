@@ -251,6 +251,69 @@ EOF
   grep -Fq 'CF_Token=test-secret-token' "$ACME_LOG"
 }
 
+@test "sbcf_issue_cert downloads and runs acme.sh installer without closing curl pipe" {
+  CF_ACCOUNT_ID="0123456789abcdef0123456789abcdef"
+  CF_API_TOKEN="test-secret-token"
+  SBCF_DOMAIN="node1.example.com"
+  SBCF_EMAIL="ops@example.com"
+  INSTALLER_LOG="$BATS_TEST_TMPDIR/acme-installer.log"
+  ACME_LOG="$BATS_TEST_TMPDIR/acme.log"
+
+  curl() {
+    local out=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -o) out="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    [[ -n "$out" ]] || return 23
+    cat > "$out" <<EOF
+#!/usr/bin/env sh
+printf '%s\n' "\$*" > "$INSTALLER_LOG"
+mkdir -p "$SBCF_ACME_HOME"
+cat > "$SBCF_ACME_HOME/acme.sh" <<'ACME_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "\$*" >> "$ACME_LOG"
+case "\${1:-}" in
+  --list)
+    printf 'Main_Domain  KeyLength  SAN_Domains\n'
+    if [[ -f "$BATS_TEST_TMPDIR/issued" ]]; then
+      printf 'node1.example.com  ec-384  no\n'
+    fi
+    ;;
+  --issue)
+    touch "$BATS_TEST_TMPDIR/issued"
+    ;;
+  --install-cert)
+    key_file=""
+    fullchain_file=""
+    while [[ \$# -gt 0 ]]; do
+      case "\$1" in
+        --key-file) key_file="\$2"; shift 2 ;;
+        --fullchain-file) fullchain_file="\$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf 'FAKE-KEY\n' > "\$key_file"
+    printf 'FAKE-CERT\n' > "\$fullchain_file"
+    ;;
+esac
+ACME_EOF
+chmod +x "$SBCF_ACME_HOME/acme.sh"
+EOF
+  }
+
+  run sbcf_issue_cert
+  [ "$status" -eq 0 ]
+  [ "$(cat "$INSTALLER_LOG")" = "email=ops@example.com" ]
+  [ -x "$SBCF_ACME_HOME/acme.sh" ]
+  [ "$(cat "$SBCF_CERT_DIR/ca.log")" = "node1.example.com" ]
+  [ -s "$SBCF_CERT_DIR/cert.crt" ]
+  [ -s "$SBCF_CERT_DIR/private.key" ]
+}
+
 @test "sbcf_configure_existing_sb toggles only protocols still using self-signed cert" {
   SBCF_DOMAIN="node1.example.com"
   SBCF_VMESS_TLS="true"

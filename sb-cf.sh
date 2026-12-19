@@ -924,8 +924,11 @@ sbcf_issue_cert() {
   fi
 
   if [[ ! -x "$SBCF_ACME_HOME/acme.sh" ]]; then
+    sbcf_init_tmp
+    local acme_installer="$SBCF_TMP_DIR/get.acme.sh"
     sbcf_info "正在安装 acme.sh（注册邮箱：$email）..."
-    curl -fsSL --proto '=https' --tlsv1.2 "$SBCF_ACME_INSTALL_URL" | sh -s email="$email" </dev/null
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 2 "$SBCF_ACME_INSTALL_URL" -o "$acme_installer"
+    sh "$acme_installer" email="$email" </dev/null
     [[ -x "$SBCF_ACME_HOME/acme.sh" ]] || sbcf_die "acme.sh 安装失败：$SBCF_ACME_HOME/acme.sh 不存在。"
   else
     sbcf_info "检测到已安装 acme.sh：$SBCF_ACME_HOME/acme.sh"
