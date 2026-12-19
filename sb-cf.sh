@@ -50,6 +50,8 @@ SBCF_OPTIMIZE="true"
 SBCF_FAIL2BAN="false"
 SBCF_SSH_PUBKEY="${SBCF_SSH_PUBKEY:-${SSH_PUBKEY:-}}"
 SBCF_SSH_KEEP_PASSWORD="${SBCF_SSH_KEEP_PASSWORD:-false}"
+SBCF_UFW="${SBCF_UFW:-false}"
+SBCF_UFW_EXTRA_PORTS="${SBCF_UFW_EXTRA_PORTS:-}"
 SBCF_KEEP_FIREWALL="false"
 SBCF_SKIP_DNS="false"
 SBCF_FORCE_CERT="false"
@@ -150,6 +152,8 @@ sb-cf.sh — 甬哥 sing-box-yg (sb.sh) + Cloudflare DNS/ACME + VPS 优化一键
   --fail2ban               额外启用 fail2ban 防护 SSH 暴力破解（不修改现有 SSH 端口）
   --ssh-pubkey KEY         写入 /root/.ssh/authorized_keys 并启用仅 SSH 密钥登录（环境变量：SBCF_SSH_PUBKEY / SSH_PUBKEY）
   --ssh-keep-password      配合 --ssh-pubkey 使用，仅写入公钥但不禁用密码登录
+  --ufw                    启用 UFW 防火墙并自动放行当前 SSH 端口与所有节点端口（仅 Debian/Ubuntu，不重置已有规则，自动联动 --keep-firewall）
+  --ufw-allow SPEC         配合 --ufw 额外放行端口（如 8080/tcp 或 2096，逗号分隔或重复传入）
   --keep-firewall          安装时不让 sb.sh 关闭防火墙（自行放行端口）
   --skip-dns               跳过 Cloudflare DNS 解析创建/更新，仅申请证书并部署
   --force-cert             即使本地已有同域名证书也强制重新签发
@@ -263,6 +267,16 @@ sbcf_parse_args() {
         SBCF_SSH_KEEP_PASSWORD="true"
         shift
         ;;
+      --ufw)
+        SBCF_UFW="true"
+        SBCF_KEEP_FIREWALL="true"
+        shift
+        ;;
+      --ufw-allow)
+        [[ $# -ge 2 ]] || sbcf_die "参数 --ufw-allow 缺少值"
+        SBCF_UFW_EXTRA_PORTS="${SBCF_UFW_EXTRA_PORTS:+${SBCF_UFW_EXTRA_PORTS},}$2"
+        shift 2
+        ;;
       --keep-firewall)
         SBCF_KEEP_FIREWALL="true"
         shift
@@ -344,6 +358,7 @@ sbcf_validate_inputs() {
   SBCF_HY2_PORT="$(sbcf_trim "$SBCF_HY2_PORT")"
   SBCF_TIMEZONE="$(sbcf_trim "$SBCF_TIMEZONE")"
   SBCF_SSH_PUBKEY="$(sbcf_trim "$SBCF_SSH_PUBKEY")"
+  SBCF_UFW_EXTRA_PORTS="$(sbcf_trim "$SBCF_UFW_EXTRA_PORTS")"
 
   [[ -n "$CF_ACCOUNT_ID" ]] || sbcf_die "缺少 Cloudflare Account ID（可通过 --cf-account-id 或 CF_ACCOUNT_ID 提供）。"
   if [[ ! "$CF_ACCOUNT_ID" =~ ^[A-Za-z0-9_-]{16,64}$ ]]; then
@@ -388,6 +403,28 @@ sbcf_validate_inputs() {
 
   if [[ -n "$SBCF_SSH_PUBKEY" ]]; then
     sbcf_validate_ssh_pubkey "$SBCF_SSH_PUBKEY"
+  fi
+
+  if [[ "$SBCF_UFW" == "true" ]]; then
+    SBCF_KEEP_FIREWALL="true"
+  fi
+
+  if [[ -n "$SBCF_UFW_EXTRA_PORTS" ]]; then
+    local _ufw_specs _ufw_spec _ufw_port _ufw_proto
+    IFS=',' read -r -a _ufw_specs <<< "$SBCF_UFW_EXTRA_PORTS"
+    for _ufw_spec in "${_ufw_specs[@]}"; do
+      _ufw_spec="$(sbcf_trim "$_ufw_spec")"
+      [[ -n "$_ufw_spec" ]] || continue
+      _ufw_port="${_ufw_spec%%/*}"
+      _ufw_proto="${_ufw_spec#*/}"
+      if [[ "$_ufw_spec" == */* ]]; then
+        if ! sbcf_is_port "$_ufw_port" || [[ "$_ufw_proto" != "tcp" && "$_ufw_proto" != "udp" ]]; then
+          sbcf_die "--ufw-allow 端口规格无效：$_ufw_spec（示例：8080/tcp、53/udp 或 2096）"
+        fi
+      elif ! sbcf_is_port "$_ufw_port"; then
+        sbcf_die "--ufw-allow 端口规格无效：$_ufw_spec（示例：8080/tcp、53/udp 或 2096）"
+      fi
+    done
   fi
 
   if [[ -z "$SBCF_ARGO_CDN_HOST" || "$SBCF_ARGO_CDN_HOST" =~ [[:space:]] ]]; then
@@ -1863,6 +1900,116 @@ sbcf_service_is_active() {
   fi
 }
 
+sbcf_detect_ssh_ports() {
+  local -a ports=()
+  local p found existing
+
+  if command -v sshd >/dev/null 2>&1; then
+    while IFS= read -r p; do
+      if sbcf_is_port "$p"; then
+        found="false"
+        for existing in "${ports[@]+"${ports[@]}"}"; do
+          [[ "$existing" == "$p" ]] && { found="true"; break; }
+        done
+        [[ "$found" == "false" ]] && ports+=("$p")
+      fi
+    done < <(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }' || true)
+  fi
+
+  if [[ -n "${SSH_CONNECTION:-}" ]]; then
+    p="$(awk '{ print $4 }' <<<"$SSH_CONNECTION" 2>/dev/null || true)"
+    if sbcf_is_port "$p"; then
+      found="false"
+      for existing in "${ports[@]+"${ports[@]}"}"; do
+        [[ "$existing" == "$p" ]] && { found="true"; break; }
+      done
+      [[ "$found" == "false" ]] && ports+=("$p")
+    fi
+  fi
+
+  if [[ "${#ports[@]}" -eq 0 ]]; then
+    ports+=("22")
+  fi
+
+  printf '%s\n' "${ports[@]}"
+}
+
+sbcf_setup_ufw() {
+  [[ "$SBCF_UFW" == "true" ]] || return 0
+
+  if ! command -v ufw >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      sbcf_info "正在安装 ufw..."
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends ufw </dev/null
+    else
+      sbcf_warn "当前系统非 Debian/Ubuntu 且未安装 ufw，已跳过 UFW 防火墙配置。"
+      return 0
+    fi
+  fi
+
+  local -a rules=()
+  local rule p spec
+
+  _sbcf_add_ufw_rule() {
+    local r="$1" e
+    for e in "${rules[@]+"${rules[@]}"}"; do
+      [[ "$e" == "$r" ]] && return 0
+    done
+    rules+=("$r")
+  }
+
+  while IFS= read -r p; do
+    sbcf_is_port "$p" && _sbcf_add_ufw_rule "${p}/tcp"
+  done < <(sbcf_detect_ssh_ports)
+
+  if [[ -f "$SBCF_SB_DIR/sb.json" ]]; then
+    local vl_port vm_port hy2_port tu5_port an_port
+    vl_port="$(sbcf_sb_json_query '.inbounds[0].listen_port' || true)"
+    vm_port="$(sbcf_sb_json_query '.inbounds[1].listen_port' || true)"
+    hy2_port="$(sbcf_sb_json_query '.inbounds[2].listen_port' || true)"
+    tu5_port="$(sbcf_sb_json_query '.inbounds[3].listen_port' || true)"
+    an_port="$(sbcf_sb_json_query '.inbounds[4].listen_port' || true)"
+    sbcf_is_port "$vl_port" && _sbcf_add_ufw_rule "${vl_port}/tcp"
+    sbcf_is_port "$vm_port" && _sbcf_add_ufw_rule "${vm_port}/tcp"
+    sbcf_is_port "$hy2_port" && _sbcf_add_ufw_rule "${hy2_port}/udp"
+    sbcf_is_port "$tu5_port" && _sbcf_add_ufw_rule "${tu5_port}/udp"
+    sbcf_is_port "$an_port" && _sbcf_add_ufw_rule "${an_port}/tcp"
+  fi
+
+  if [[ -n "$SBCF_UFW_EXTRA_PORTS" ]]; then
+    local -a extra_specs=()
+    IFS=',' read -r -a extra_specs <<< "$SBCF_UFW_EXTRA_PORTS"
+    for spec in "${extra_specs[@]}"; do
+      spec="$(sbcf_trim "$spec")"
+      [[ -n "$spec" ]] || continue
+      if [[ "$spec" == */* ]]; then
+        _sbcf_add_ufw_rule "$spec"
+      else
+        _sbcf_add_ufw_rule "${spec}/tcp"
+      fi
+    done
+  fi
+
+  sbcf_info "正在配置 UFW 防火墙（不重置已有规则，放行：${rules[*]}）..."
+  for rule in "${rules[@]}"; do
+    if ! ufw allow "$rule" >/dev/null 2>&1; then
+      sbcf_warn "ufw allow $rule 执行失败（可能受限容器内核不支持 netfilter），已跳过 UFW 启用。"
+      return 0
+    fi
+  done
+
+  ufw default deny incoming >/dev/null 2>&1 || true
+  ufw default allow outgoing >/dev/null 2>&1 || true
+  if ! ufw --force enable >/dev/null 2>&1; then
+    sbcf_warn "ufw --force enable 失败（常见于 OpenVZ/受限 LXC 容器内核不支持 netfilter），已跳过 UFW 启用。"
+    return 0
+  fi
+
+  sbcf_ok "UFW 防火墙已启用（已放行：${rules[*]}；云厂商安全组仍需放行对应端口）"
+  SBCF_OPT_SUMMARY+="ufw "
+}
+
 sbcf_port_is_listening() {
   local port="$1" proto="$2" flag
   [[ -n "$port" ]] || return 1
@@ -2021,6 +2168,7 @@ sbcf_main() {
   sbcf_issue_cert
   sbcf_deploy_or_update_sb
   sbcf_setup_argo
+  sbcf_setup_ufw
   sbcf_verify_and_print_summary
 }
 

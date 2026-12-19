@@ -906,3 +906,40 @@ EOF
   grep -Fxq "$SBCF_SSH_PUBKEY" "$SBCF_SSH_DIR/authorized_keys"
   [ ! -e "$SBCF_SSHD_HARDENING_CONF" ]
 }
+
+@test "sbcf_setup_ufw allows detected SSH port, sb.json node ports, and extra ports without resetting UFW" {
+  SBCF_UFW="true"
+  SBCF_UFW_EXTRA_PORTS="2096,8080/tcp"
+  UFW_LOG="$BATS_TEST_TMPDIR/ufw.log"
+
+  cat > "$SBCF_SB_DIR/sb.json" <<'EOF'
+{
+  "inbounds": [
+    { "tag": "vless-sb", "listen_port": 443 },
+    { "tag": "vmess-sb", "listen_port": 8443 },
+    { "tag": "hy2-sb", "listen_port": 443 },
+    { "tag": "tuic5-sb", "listen_port": 34430 },
+    { "tag": "anytls-sb", "listen_port": 44430 }
+  ]
+}
+EOF
+
+  # shellcheck disable=SC2317,SC2329
+  sshd() { printf 'port 2222\n'; }
+  # shellcheck disable=SC2317,SC2329
+  ufw() { printf '%s\n' "$*" >> "$UFW_LOG"; return 0; }
+
+  run sbcf_setup_ufw
+  [ "$status" -eq 0 ]
+  ! grep -Fq "reset" "$UFW_LOG"
+  grep -Fxq "allow 2222/tcp" "$UFW_LOG"
+  grep -Fxq "allow 443/tcp" "$UFW_LOG"
+  grep -Fxq "allow 8443/tcp" "$UFW_LOG"
+  grep -Fxq "allow 443/udp" "$UFW_LOG"
+  grep -Fxq "allow 34430/udp" "$UFW_LOG"
+  grep -Fxq "allow 44430/tcp" "$UFW_LOG"
+  grep -Fxq "allow 2096/tcp" "$UFW_LOG"
+  grep -Fxq "allow 8080/tcp" "$UFW_LOG"
+  grep -Fxq "default deny incoming" "$UFW_LOG"
+  grep -Fxq -- "--force enable" "$UFW_LOG"
+}

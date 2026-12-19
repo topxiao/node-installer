@@ -346,3 +346,14 @@ test("sb-cf.sh validates and emits --ssh-pubkey and --ssh-keep-password flags", 
   assert.equal(badKey.command, "");
   assert.match(badKey.errors.join(" "), /SSH 公钥/);
 });
+
+test("sb-cf.sh emits --ufw and omits redundant --keep-firewall when ufw is enabled", () => {
+  const ufwOnly = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    ufw: true,
+    keepFirewall: true,
+  });
+  assert.deepEqual(Array.from(ufwOnly.errors), []);
+  assert.match(ufwOnly.command, /--ufw/);
+  assert.doesNotMatch(ufwOnly.command, /--keep-firewall/);
+});

@@ -296,6 +296,7 @@
       optimize: input.optimize === undefined ? true : Boolean(input.optimize),
       timezone: String(input.timezone || "").trim(),
       fail2ban: Boolean(input.fail2ban),
+      ufw: Boolean(input.ufw),
       sshPubkey: String(input.sshPubkey || "").trim(),
       sshKeepPassword: Boolean(input.sshKeepPassword),
       keepFirewall: Boolean(input.keepFirewall),
@@ -395,9 +396,10 @@
     }
 
     if (config.fail2ban) pairs.push(["--fail2ban"]);
+    if (config.ufw) pairs.push(["--ufw"]);
     appendOptionPair(pairs, "--ssh-pubkey", config.sshPubkey);
     if (config.sshPubkey && config.sshKeepPassword) pairs.push(["--ssh-keep-password"]);
-    if (config.keepFirewall) pairs.push(["--keep-firewall"]);
+    if (config.keepFirewall && !config.ufw) pairs.push(["--keep-firewall"]);
     if (config.skipDns) pairs.push(["--skip-dns"]);
     if (config.forceCert) pairs.push(["--force-cert"]);
     return pairs;

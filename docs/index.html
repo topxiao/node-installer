@@ -489,6 +489,11 @@
                 </label>
 
                 <label class="check-field">
+                  <input name="ufw" type="checkbox">
+                  <span><strong>启用 UFW 防火墙并自动放行节点端口</strong><small>生成 <code>--ufw</code>，自动识别当前 SSH 端口与 5 个节点端口放行（仅 Debian/Ubuntu，不重置已有规则，自动联动保留防火墙）。</small></span>
+                </label>
+
+                <label class="check-field">
                   <input name="vmessNoTls" type="checkbox">
                   <span><strong>Vmess-ws 关闭本地 TLS</strong><small>生成 <code>--vmess-no-tls</code>（仅在需复用原版 Argo 菜单时启用）。</small></span>
                 </label>
