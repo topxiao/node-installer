@@ -499,6 +499,8 @@ EOF
   [[ "$output" == *"24430/UDP (监听中)"* ]]
   [[ "$output" == *"tuic://uuid:uuid@node1.example.com:34430#tu5"* ]]
   [[ "$output" == *"anytls://uuid@node1.example.com:44430#anytls"* ]]
+  [[ "$output" == *"全部聚合链接（可直接整段复制）"* ]]
+  [[ "$output" != *"invalid option"* ]]
 }
 
 @test "Cloudflare token pre-verification passes for active token and fails fast on invalid token" {
