@@ -311,3 +311,38 @@ test("sb-cf.sh defaults to random ports and emits 443 flags only when checked", 
   assert.match(both443.command, /--reality-port '443'/);
   assert.match(both443.command, /--hy2-port '443'/);
 });
+
+test("sb-cf.sh validates and emits --ssh-pubkey and --ssh-keep-password flags", () => {
+  const pubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILDvBopJGV/QStCDi5tnslttHBxy7YBs38QoTWMULmnC";
+
+  const emptyKey = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    sshKeepPassword: true,
+  });
+  assert.deepEqual(Array.from(emptyKey.errors), []);
+  assert.doesNotMatch(emptyKey.command, /--ssh-pubkey|--ssh-keep-password/);
+
+  const keyOnly = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    sshPubkey: pubkey,
+  });
+  assert.deepEqual(Array.from(keyOnly.errors), []);
+  assert.match(keyOnly.command, /--ssh-pubkey 'ssh-ed25519 AAAA/);
+  assert.doesNotMatch(keyOnly.command, /--ssh-keep-password/);
+
+  const keepPwd = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    sshPubkey: pubkey,
+    sshKeepPassword: true,
+  });
+  assert.deepEqual(Array.from(keepPwd.errors), []);
+  assert.match(keepPwd.command, /--ssh-pubkey 'ssh-ed25519 AAAA/);
+  assert.match(keepPwd.command, /--ssh-keep-password/);
+
+  const badKey = generator.generateSbCfCommand({
+    domain: "node1.example.com",
+    sshPubkey: "not-a-ssh-key",
+  });
+  assert.equal(badKey.command, "");
+  assert.match(badKey.errors.join(" "), /SSH 公钥/);
+});

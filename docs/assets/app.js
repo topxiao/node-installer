@@ -377,6 +377,8 @@
       timezone: "",
       acmeEmail: "",
       fail2ban: false,
+      sshPubkey: "",
+      sshKeepPassword: false,
       vmessNoTls: false,
       keepFirewall: false,
       skipDns: false,
@@ -427,6 +429,8 @@
         timezone: form.elements.timezone.value,
         acmeEmail: form.elements.acmeEmail.value,
         fail2ban: form.elements.fail2ban.checked,
+        sshPubkey: form.elements.sshPubkey.value,
+        sshKeepPassword: form.elements.sshKeepPassword.checked,
         vmessNoTls: form.elements.vmessNoTls.checked,
         keepFirewall: form.elements.keepFirewall.checked,
         skipDns: form.elements.skipDns.checked,
@@ -447,6 +451,14 @@
         element.hidden = !config.optimize;
         element.querySelectorAll("input, select").forEach((control) => {
           control.disabled = !config.optimize;
+        });
+      });
+
+      const showSshKeepPassword = Boolean(config.sshPubkey.trim());
+      form.querySelectorAll("[data-sbcf-ssh-field]").forEach((element) => {
+        element.hidden = !showSshKeepPassword;
+        element.querySelectorAll("input, select").forEach((control) => {
+          control.disabled = !showSshKeepPassword;
         });
       });
     }

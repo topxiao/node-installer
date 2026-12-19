@@ -296,6 +296,8 @@
       optimize: input.optimize === undefined ? true : Boolean(input.optimize),
       timezone: String(input.timezone || "").trim(),
       fail2ban: Boolean(input.fail2ban),
+      sshPubkey: String(input.sshPubkey || "").trim(),
+      sshKeepPassword: Boolean(input.sshKeepPassword),
       keepFirewall: Boolean(input.keepFirewall),
       skipDns: Boolean(input.skipDns),
       forceCert: Boolean(input.forceCert),
@@ -353,6 +355,16 @@
       errors.push("时区格式无效，例如 Asia/Shanghai。");
     }
 
+    if (
+      config.sshPubkey &&
+      (hasLineBreak(config.sshPubkey) ||
+        !/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)\s+[A-Za-z0-9+/=]{20,}(\s+.*)?$/.test(
+          config.sshPubkey
+        ))
+    ) {
+      errors.push("SSH 公钥格式不正确，请粘贴完整的 OpenSSH 公钥（例如 ssh-ed25519 AAAA...）。");
+    }
+
     return { config, errors };
   }
 
@@ -383,6 +395,8 @@
     }
 
     if (config.fail2ban) pairs.push(["--fail2ban"]);
+    appendOptionPair(pairs, "--ssh-pubkey", config.sshPubkey);
+    if (config.sshPubkey && config.sshKeepPassword) pairs.push(["--ssh-keep-password"]);
     if (config.keepFirewall) pairs.push(["--keep-firewall"]);
     if (config.skipDns) pairs.push(["--skip-dns"]);
     if (config.forceCert) pairs.push(["--force-cert"]);

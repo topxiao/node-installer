@@ -843,3 +843,66 @@ EOF
   [ "$(jq -r '.inbounds[0].listen_port' "$SBCF_SB_DIR/sb11.json")" = "443" ]
   [ "$(jq -r '.inbounds[1].listen_port' "$SBCF_SB_DIR/sb11.json")" = "443" ]
 }
+
+@test "sbcf_validate_ssh_pubkey accepts valid OpenSSH keys and rejects invalid ones" {
+  run sbcf_validate_ssh_pubkey "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILDvBopJGV/QStCDi5tnslttHBxy7YBs38QoTWMULmnC ops@host"
+  [ "$status" -eq 0 ]
+
+  run sbcf_validate_ssh_pubkey "not-a-valid-key"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"格式无效"* ]]
+}
+
+@test "sbcf_setup_ssh_key_auth installs pubkey, writes hardening conf, reloads sshd, and supports rollback" {
+  SBCF_SSH_DIR="$BATS_TEST_TMPDIR/root-ssh"
+  SBCF_SSHD_CONFIG="$BATS_TEST_TMPDIR/sshd_config"
+  SBCF_SSHD_CONFIG_DIR="$BATS_TEST_TMPDIR/sshd_config.d"
+  SBCF_SSHD_HARDENING_CONF="$SBCF_SSHD_CONFIG_DIR/00-hardening.conf"
+  SBCF_SSH_PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILDvBopJGV/QStCDi5tnslttHBxy7YBs38QoTWMULmnC"
+  SBCF_SSH_KEEP_PASSWORD="false"
+  RELOAD_LOG="$BATS_TEST_TMPDIR/reload.log"
+
+  # shellcheck disable=SC2317,SC2329
+  sshd() {
+    case "${1:-}" in
+      -t) return 0 ;;
+      -T) printf 'pubkeyauthentication yes\npasswordauthentication no\n' ;;
+    esac
+  }
+  # shellcheck disable=SC2317,SC2329
+  sbcf_reload_sshd() { printf 'reloaded\n' >> "$RELOAD_LOG"; return 0; }
+
+  run sbcf_setup_ssh_key_auth
+  [ "$status" -eq 0 ]
+  grep -Fxq "$SBCF_SSH_PUBKEY" "$SBCF_SSH_DIR/authorized_keys"
+  grep -Fxq "PasswordAuthentication no" "$SBCF_SSHD_HARDENING_CONF"
+  grep -Fxq "AuthenticationMethods publickey" "$SBCF_SSHD_HARDENING_CONF"
+  [ "$(wc -l < "$RELOAD_LOG")" -eq 1 ]
+
+  # Idempotent second run does not duplicate authorized_keys entry
+  run sbcf_setup_ssh_key_auth
+  [ "$status" -eq 0 ]
+  [ "$(grep -Fxc "$SBCF_SSH_PUBKEY" "$SBCF_SSH_DIR/authorized_keys")" -eq 1 ]
+
+  # Rollback removes newly created hardening conf when sshd -t fails
+  rm -f "$SBCF_SSHD_HARDENING_CONF"
+  # shellcheck disable=SC2317,SC2329
+  sshd() { return 1; }
+  run sbcf_setup_ssh_key_auth
+  [ "$status" -ne 0 ]
+  [ ! -e "$SBCF_SSHD_HARDENING_CONF" ]
+  [[ "$output" == *"回滚"* ]]
+}
+
+@test "sbcf_setup_ssh_key_auth with --ssh-keep-password writes key without touching sshd_config.d" {
+  SBCF_SSH_DIR="$BATS_TEST_TMPDIR/root-ssh-keep"
+  SBCF_SSHD_CONFIG_DIR="$BATS_TEST_TMPDIR/sshd_config_keep.d"
+  SBCF_SSHD_HARDENING_CONF="$SBCF_SSHD_CONFIG_DIR/00-hardening.conf"
+  SBCF_SSH_PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILDvBopJGV/QStCDi5tnslttHBxy7YBs38QoTWMULmnC"
+  SBCF_SSH_KEEP_PASSWORD="true"
+
+  run sbcf_setup_ssh_key_auth
+  [ "$status" -eq 0 ]
+  grep -Fxq "$SBCF_SSH_PUBKEY" "$SBCF_SSH_DIR/authorized_keys"
+  [ ! -e "$SBCF_SSHD_HARDENING_CONF" ]
+}

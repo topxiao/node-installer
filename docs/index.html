@@ -472,6 +472,17 @@
                   <input name="acmeEmail" type="email" placeholder="留空自动生成随机邮箱" autocomplete="email">
                 </label>
 
+                <label class="field">
+                  <span>SSH 公钥（仅密钥登录） <em>可选</em></span>
+                  <input name="sshPubkey" type="text" placeholder="ssh-ed25519 AAAA...（留空跳过，填写后自动禁用密码登录）" autocomplete="off" spellcheck="false">
+                  <small>生成 <code>--ssh-pubkey</code>，自动写入 <code>/root/.ssh/authorized_keys</code> 并在校验 <code>sshd -t</code> 后禁用密码认证。</small>
+                </label>
+
+                <label class="check-field conditional-field" data-sbcf-ssh-field="enabled" hidden>
+                  <input name="sshKeepPassword" type="checkbox">
+                  <span><strong>仅写入公钥，保留 SSH 密码登录</strong><small>生成 <code>--ssh-keep-password</code>，暂不禁用密码认证。</small></span>
+                </label>
+
                 <label class="check-field">
                   <input name="fail2ban" type="checkbox">
                   <span><strong>启用 fail2ban 防护 SSH</strong><small>生成 <code>--fail2ban</code>，绝不修改现有 SSH 端口。</small></span>

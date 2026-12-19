@@ -26,6 +26,10 @@ SBCF_JOURNALD_CONF="${SBCF_JOURNALD_CONF:-/etc/systemd/journald.conf.d/99-sbcf.c
 SBCF_GAI_CONF="${SBCF_GAI_CONF:-/etc/gai.conf}"
 SBCF_SWAP_FILE="${SBCF_SWAP_FILE:-/swapfile}"
 SBCF_FSTAB_FILE="${SBCF_FSTAB_FILE:-/etc/fstab}"
+SBCF_SSH_DIR="${SBCF_SSH_DIR:-/root/.ssh}"
+SBCF_SSHD_CONFIG="${SBCF_SSHD_CONFIG:-/etc/ssh/sshd_config}"
+SBCF_SSHD_CONFIG_DIR="${SBCF_SSHD_CONFIG_DIR:-/etc/ssh/sshd_config.d}"
+SBCF_SSHD_HARDENING_CONF="${SBCF_SSHD_HARDENING_CONF:-$SBCF_SSHD_CONFIG_DIR/00-hardening.conf}"
 SBCF_LOG_FILE="${SBCF_LOG_FILE:-/var/log/sb-cf.log}"
 
 # Runtime configuration (CLI flags > env vars > interactive prompt)
@@ -44,6 +48,8 @@ SBCF_TIMEZONE="${SBCF_TIMEZONE:-Asia/Shanghai}"
 SBCF_VMESS_TLS="true"
 SBCF_OPTIMIZE="true"
 SBCF_FAIL2BAN="false"
+SBCF_SSH_PUBKEY="${SBCF_SSH_PUBKEY:-${SSH_PUBKEY:-}}"
+SBCF_SSH_KEEP_PASSWORD="${SBCF_SSH_KEEP_PASSWORD:-false}"
 SBCF_KEEP_FIREWALL="false"
 SBCF_SKIP_DNS="false"
 SBCF_FORCE_CERT="false"
@@ -142,6 +148,8 @@ sb-cf.sh — 甬哥 sing-box-yg (sb.sh) + Cloudflare DNS/ACME + VPS 优化一键
                            journald 日志上限 100M、上海时区、双栈 IPv4 优先）
   --timezone TZ            自定义系统时区（默认 Asia/Shanghai，仅开启优化时生效）
   --fail2ban               额外启用 fail2ban 防护 SSH 暴力破解（不修改现有 SSH 端口）
+  --ssh-pubkey KEY         写入 /root/.ssh/authorized_keys 并启用仅 SSH 密钥登录（环境变量：SBCF_SSH_PUBKEY / SSH_PUBKEY）
+  --ssh-keep-password      配合 --ssh-pubkey 使用，仅写入公钥但不禁用密码登录
   --keep-firewall          安装时不让 sb.sh 关闭防火墙（自行放行端口）
   --skip-dns               跳过 Cloudflare DNS 解析创建/更新，仅申请证书并部署
   --force-cert             即使本地已有同域名证书也强制重新签发
@@ -246,6 +254,15 @@ sbcf_parse_args() {
         SBCF_FAIL2BAN="true"
         shift
         ;;
+      --ssh-pubkey)
+        [[ $# -ge 2 ]] || sbcf_die "参数 --ssh-pubkey 缺少值"
+        SBCF_SSH_PUBKEY="$2"
+        shift 2
+        ;;
+      --ssh-keep-password)
+        SBCF_SSH_KEEP_PASSWORD="true"
+        shift
+        ;;
       --keep-firewall)
         SBCF_KEEP_FIREWALL="true"
         shift
@@ -305,6 +322,16 @@ sbcf_is_port() {
   (( p >= 1 && p <= 65535 ))
 }
 
+sbcf_validate_ssh_pubkey() {
+  local key="${1:-}"
+  if [[ "$key" == *$'\n'* ]]; then
+    sbcf_die "--ssh-pubkey 不能包含换行符，请只传入单条 OpenSSH 公钥。"
+  fi
+  if [[ ! "$key" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+/=]{20,}([[:space:]]+.*)?$ ]]; then
+    sbcf_die "--ssh-pubkey 格式无效：请提供完整的 OpenSSH 公钥（例如 ssh-ed25519 AAAA...）。"
+  fi
+}
+
 sbcf_validate_inputs() {
   CF_ACCOUNT_ID="$(sbcf_trim "$CF_ACCOUNT_ID")"
   CF_API_TOKEN="$(sbcf_trim "$CF_API_TOKEN")"
@@ -316,6 +343,7 @@ sbcf_validate_inputs() {
   SBCF_REALITY_PORT="$(sbcf_trim "$SBCF_REALITY_PORT")"
   SBCF_HY2_PORT="$(sbcf_trim "$SBCF_HY2_PORT")"
   SBCF_TIMEZONE="$(sbcf_trim "$SBCF_TIMEZONE")"
+  SBCF_SSH_PUBKEY="$(sbcf_trim "$SBCF_SSH_PUBKEY")"
 
   [[ -n "$CF_ACCOUNT_ID" ]] || sbcf_die "缺少 Cloudflare Account ID（可通过 --cf-account-id 或 CF_ACCOUNT_ID 提供）。"
   if [[ ! "$CF_ACCOUNT_ID" =~ ^[A-Za-z0-9_-]{16,64}$ ]]; then
@@ -357,6 +385,10 @@ sbcf_validate_inputs() {
     auto|true|false) ;;
     *) sbcf_die "SBCF_ARGO 仅支持 auto、true 或 false，当前为：$SBCF_ARGO" ;;
   esac
+
+  if [[ -n "$SBCF_SSH_PUBKEY" ]]; then
+    sbcf_validate_ssh_pubkey "$SBCF_SSH_PUBKEY"
+  fi
 
   if [[ -z "$SBCF_ARGO_CDN_HOST" || "$SBCF_ARGO_CDN_HOST" =~ [[:space:]] ]]; then
     sbcf_die "--argo-cdn-host 无效：$SBCF_ARGO_CDN_HOST"
@@ -888,10 +920,104 @@ EOF
   SBCF_OPT_SUMMARY+="fail2ban "
 }
 
+sbcf_write_sshd_hardening_conf() {
+  local target_file="$1" kbd_directive="$2" tmp_file
+  install -d -m 755 "$(dirname "$target_file")"
+  tmp_file="$(mktemp "$(dirname "$target_file")/.00-hardening.conf.XXXXXX")"
+  chmod 600 "$tmp_file"
+  cat > "$tmp_file" <<EOF
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+${kbd_directive} no
+PermitRootLogin prohibit-password
+PermitEmptyPasswords no
+EOF
+  chmod 644 "$tmp_file"
+  mv -f "$tmp_file" "$target_file"
+}
+
+sbcf_reload_sshd() {
+  if command -v systemctl >/dev/null 2>&1; then
+    if systemctl is-active --quiet ssh; then
+      systemctl reload ssh
+      return 0
+    elif systemctl is-active --quiet sshd; then
+      systemctl reload sshd
+      return 0
+    fi
+  fi
+  if command -v rc-service >/dev/null 2>&1; then
+    if rc-service sshd status >/dev/null 2>&1; then
+      rc-service sshd reload
+      return 0
+    fi
+  fi
+  return 1
+}
+
+sbcf_setup_ssh_key_auth() {
+  [[ -n "$SBCF_SSH_PUBKEY" ]] || return 0
+
+  local authorized_keys="$SBCF_SSH_DIR/authorized_keys"
+  sbcf_info "正在配置 SSH 公钥登录（$authorized_keys）..."
+
+  install -d -m 700 "$SBCF_SSH_DIR"
+  touch "$authorized_keys"
+  chmod 600 "$authorized_keys"
+  grep -Fqx -- "$SBCF_SSH_PUBKEY" "$authorized_keys" || printf '%s\n' "$SBCF_SSH_PUBKEY" >> "$authorized_keys"
+  if [[ ! -s "$authorized_keys" ]] || ! grep -Fqx -- "$SBCF_SSH_PUBKEY" "$authorized_keys"; then
+    sbcf_die "SSH 公钥写入校验失败：$authorized_keys"
+  fi
+
+  if [[ "$SBCF_SSH_KEEP_PASSWORD" == "true" ]]; then
+    sbcf_ok "SSH 公钥已写入 $authorized_keys（已指定 --ssh-keep-password，保留密码登录）"
+    SBCF_OPT_SUMMARY+="ssh-key "
+    return 0
+  fi
+
+  command -v sshd >/dev/null 2>&1 ||
+    sbcf_die "未找到 sshd 命令，公钥已写入 $authorized_keys，但未修改 SSH 认证策略。"
+
+  sbcf_init_tmp
+  local had_existing="false" backup_file="$SBCF_TMP_DIR/00-hardening.conf.bak"
+  if [[ -f "$SBCF_SSHD_HARDENING_CONF" ]]; then
+    cp -p "$SBCF_SSHD_HARDENING_CONF" "$backup_file"
+    had_existing="true"
+  fi
+
+  sbcf_write_sshd_hardening_conf "$SBCF_SSHD_HARDENING_CONF" "KbdInteractiveAuthentication"
+  if ! sshd -t >/dev/null 2>&1; then
+    sbcf_write_sshd_hardening_conf "$SBCF_SSHD_HARDENING_CONF" "ChallengeResponseAuthentication"
+    if ! sshd -t >/dev/null 2>&1; then
+      if [[ "$had_existing" == "true" ]]; then
+        mv -f "$backup_file" "$SBCF_SSHD_HARDENING_CONF"
+      else
+        rm -f "$SBCF_SSHD_HARDENING_CONF"
+      fi
+      sbcf_die "sshd -t 校验失败，已自动回滚 $SBCF_SSHD_HARDENING_CONF（公钥已保留在 $authorized_keys）。"
+    fi
+  fi
+
+  if ! sbcf_reload_sshd; then
+    sbcf_warn "未找到运行中的 ssh/sshd 服务；$SBCF_SSHD_HARDENING_CONF 已写入并通过校验，请手动重载 sshd。"
+  fi
+
+  local effective=""
+  effective="$(sshd -T 2>/dev/null || true)"
+  if [[ -n "$effective" ]] && ! grep -Fxq "passwordauthentication no" <<<"$effective"; then
+    sbcf_warn "sshd -T 显示 PasswordAuthentication 尚未生效为 no（可能主配置 $SBCF_SSHD_CONFIG 未在前面 Include $SBCF_SSHD_CONFIG_DIR/*.conf），请检查。"
+  fi
+
+  sbcf_ok "SSH 仅密钥登录已启用（公钥：$authorized_keys，配置：$SBCF_SSHD_HARDENING_CONF）"
+  SBCF_OPT_SUMMARY+="ssh-key-only "
+}
+
 sbcf_run_vps_optimizations() {
   if [[ "$SBCF_OPTIMIZE" != "true" ]]; then
     sbcf_info "已指定 --no-optimize，跳过 VPS 系统优化。"
     sbcf_setup_fail2ban
+    sbcf_setup_ssh_key_auth
     return 0
   fi
 
@@ -902,6 +1028,7 @@ sbcf_run_vps_optimizations() {
   sbcf_optimize_journald
   sbcf_optimize_ipv4_prefer
   sbcf_setup_fail2ban
+  sbcf_setup_ssh_key_auth
 }
 
 # --- acme.sh certificate issuance ---
