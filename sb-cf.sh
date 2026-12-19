@@ -446,8 +446,9 @@ sbcf_install_dependencies() {
 
   sbcf_info "安装前置依赖：${missing[*]}"
   if command -v apt-get >/dev/null 2>&1; then
-    apt-get update -y </dev/null
-    apt-get install -y --no-install-recommends ca-certificates curl jq openssl socat tar expect cron </dev/null
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o DPkg::Lock::Timeout=120 update -y </dev/null
+    apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends ca-certificates curl jq openssl socat tar expect cron </dev/null
   elif command -v dnf >/dev/null 2>&1; then
     dnf install -y ca-certificates curl jq openssl socat tar expect cronie </dev/null
   elif command -v yum >/dev/null 2>&1; then
@@ -886,7 +887,7 @@ sbcf_setup_fail2ban() {
   export DEBIAN_FRONTEND=noninteractive
   if ! command -v fail2ban-client >/dev/null 2>&1; then
     if command -v apt-get >/dev/null 2>&1; then
-      apt-get install -y --no-install-recommends fail2ban </dev/null
+      apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends fail2ban </dev/null
     elif command -v dnf >/dev/null 2>&1; then
       dnf install -y fail2ban </dev/null
     elif command -v yum >/dev/null 2>&1; then
