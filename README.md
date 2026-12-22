@@ -6,7 +6,7 @@
 | :--- | :--- | :--- | :--- |
 | **1. [`install.sh`](#一installsh-脚本双协议安全隔离安装器)** (`v0.3.1`) | 极简双协议 + 最小权限隔离 + 深度抗封锁 | `VLESS-Reality` + `Hysteria2`（可选 ECH / Salamander / 端口跳跃），固定版本 `Xray` + `Hysteria` | **无需域名**（默认自签，可选 ACME HTTP-01 或已有证书） |
 | **2. [`sb-cf.sh`](#二sb-cfsh-脚本sing-box--cloudflare-一键部署)** (`v2.0.0`) | 多协议全家桶 + Cloudflare 全自动 + 新机调优加固 | `VLESS-Reality` / `VMess-WS-TLS` / `Hysteria2` / `TUIC v5` / `AnyTLS` + 可选第 6 个 `Argo` 固定隧道，官方 `Sing-box` + `cloudflared` | **需 Cloudflare 托管域名** + API Token（DNS-01 自动签发，不占 80 端口） |
-| **3. [网页工具箱](#三网页工具箱的使用)** ([`docs/`](docs/)) | 本地生成安装命令 & 节点链接转 Clash / Mihomo YAML | `#installer` 命令生成、`#sb-cf` 命令生成、`#yaml` 节点转 YAML | 纯浏览器本地运行，零后端、零凭据上传 |
+| **3. [网页工具箱](#三网页工具箱的使用)** ([`docs/`](docs/)) | 本地生成安装命令 & 节点链接转 Clash / Mihomo YAML | [`#installer` 命令生成](https://topxiao.github.io/node-installer/)、[`#sb-cf` 命令生成](https://topxiao.github.io/node-installer/#sb-cf)、[`#yaml` 节点转 YAML](https://topxiao.github.io/node-installer/#yaml) | 纯浏览器本地运行，零后端、零凭据上传 |
 
 > 完整参数细节、故障排查与验收清单见 [USAGE.md](USAGE.md)。两套脚本面向不同场景，**同一台 VPS 建议二选一部署**，避免 `443` 端口与内核 `sysctl` 配置重叠。
 
@@ -208,9 +208,9 @@ sb-cf --uninstall     # 停止并卸载 sing-box 与 argo 服务及 /etc/sb-cf �
 
 仓库 [`docs/`](docs/) 目录提供零构建、零外部依赖的纯静态网页工具箱，通过 URL Hash 直接切换三大工作台：
 
-- **工作台 1 — `install.sh` 安装命令生成器**：`https://topxiao.github.io/node-installer/`
-- **工作台 2 — `sb-cf.sh` 一键命令生成器**：`https://topxiao.github.io/node-installer/#sb-cf`
-- **工作台 3 — 自建节点转 Clash YAML**：`https://topxiao.github.io/node-installer/#yaml`
+- **工作台 1 — `install.sh` 安装命令生成器**：[https://topxiao.github.io/node-installer/](https://topxiao.github.io/node-installer/)
+- **工作台 2 — `sb-cf.sh` 一键命令生成器**：[https://topxiao.github.io/node-installer/#sb-cf](https://topxiao.github.io/node-installer/#sb-cf)
+- **工作台 3 — 自建节点转 Clash YAML**：[https://topxiao.github.io/node-installer/#yaml](https://topxiao.github.io/node-installer/#yaml)
 
 ### 1. 三大工作台典型流程
 
