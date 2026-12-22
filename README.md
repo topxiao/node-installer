@@ -12,8 +12,8 @@ Xiao Node Installer `v0.3.1` 是一个可读、独立的 Bash 单文件安装器
 仓库的 [`docs/`](docs/) 目录提供无需后端和构建步骤的纯静态网页，包含三个标签页：
 
 - **安装命令**（`#installer`）：在浏览器本地校验参数、支持常用部署预设与单/多行格式切换，生成经过 Shell 转义的 `install.sh` 安装命令。
-- **sb-cf 一键**（`#sb-cf`）：为仓库内独立脚本 [`sb-cf.sh`](sb-cf.sh)（封装 `sing-box-yg` + Cloudflare DNS/ACME/Argo 固定隧道 + 原生 VPS 优化 + 可选 443 端口）生成一键执行命令，页面不收集任何 Cloudflare Token 或凭据。
-- **节点转 Clash YAML**（`#yaml`）：将 `vless://`（含 Reality）、`hy2://` / `hysteria2://`、`tuic://`、`anytls://`、`vmess://`、`trojan://`、`ss://` 及 Base64 订阅在浏览器本地转换为 Mihomo / Clash Verge Rev 标准 YAML，支持「完整配置（内置 DNS / 6 代理组 / 分流规则）」「空壳模板」「仅 proxies 列表」三种模式及可选公司内网联动。
+- **sb-cf 一键**（`#sb-cf`）：为仓库内独立脚本 [`sb-cf.sh`](sb-cf.sh)（原生部署官方 `Sing-box` 五协议内核 + Cloudflare DNS/ACME/Argo 固定隧道 + 原生 VPS 优化 + 可选 443 端口与 SSH/UFW 加固）生成一键执行命令，页面不收集任何 Cloudflare Token 或凭据。
+- **节点转 Clash YAML**（`#yaml`）：将 `vless://`（含 Reality）、`hy2://` / `hysteria2://`、`tuic://`、`anytls://`、`vmess://`、`trojan://`、`ss://` 及 Base64 订阅在浏览器本地转换为 Mihomo / Clash Verge Rev 标准 YAML，支持「完整配置（内置 DNS / 7 代理组 / Sukka 广告拦截与分流规则）」「空壳模板」「仅 proxies 列表」三种模式及可选公司内网联动。
 
 所有校验与转换均在浏览器本地完成，不会上传或保存任何参数与节点凭据。
 
@@ -230,6 +230,33 @@ xiao uninstall --protocol hysteria2
 这些文件包含 Reality UUID、公钥参数、Short ID 和 Hysteria2 密码。
 不要提交到 GitHub、公开 Issue、聊天群或录屏。
 
+## `sb-cf.sh` — 原生 Sing-box 五/六协议 + Cloudflare 一键部署
+
+[`sb-cf.sh`](sb-cf.sh)（`v2.0.0`）是仓库内另一套独立的单文件 Bash 部署器，100% 原生对接官方权威源（Cloudflare API v4、`get.acme.sh`、`SagerNet/sing-box` 官方 Release、`cloudflare/cloudflared` 官方 Release），不依赖任何第三方个人脚本：
+
+- **自动化 Cloudflare 解析与证书**：预检 Token，自动创建/更新主域名灰云 `A`/`AAAA` 解析，并通过 `acme.sh` DNS-01 签发 Let's Encrypt EC-384 证书（自动配置 cron 续期重载）。
+- **原生 Sing-box 五协议 + 可选第 6 个固定 Argo 节点**：一次部署 `VLESS-Reality`、`VMess-WS-TLS`、`Hysteria2`、`TUIC v5`、`AnyTLS`（校验 SHA-256 与 `sing-box check`）；当 Token 具备 `Account:Cloudflare Tunnel:Edit` 权限时，自动创建独立一级子域名小黄云 CNAME 与固定 Argo 隧道生成第 6 个 `VMess-WS-Argo` 节点，不影响主域名直连协议。
+- **默认 VPS 优化与可选安全加固**：默认启用 `BBR+fq` 与 TCP/UDP 缓冲区调优、小内存自动创建 1GB Swap、`journald` 100MB 限流、双栈出站 IPv4 优先（可用 `--no-optimize` 关闭）；支持可选 `--reality-port 443`、`--hy2-port 443`、`--ufw`、`--fail2ban` 与 `--ssh-pubkey` 仅密钥登录加固（带防锁死 `sshd -T` 校验与自动回滚）。
+
+快速运行（交互输入 Account ID 与 API Token，或使用[网页 `#sb-cf` 工作台](https://topxiao.github.io/node-installer/#sb-cf)生成命令）：
+
+```bash
+curl -fsSL --proto '=https' --tlsv1.2 \
+  'https://raw.githubusercontent.com/topxiao/node-installer/main/sb-cf.sh' |
+  sudo bash -s -- --domain 'node1.example.com'
+```
+
+部署完成后输出位于 `/etc/sb-cf`（`links.txt`、`mihomo.yaml`、`sing-box-client.json`），从本地脚本执行时还会安装 `/usr/local/bin/sb-cf` 快捷运维命令：
+
+```bash
+sb-cf --status        # 查看服务状态、证书到期时间、端口监听与全部链接
+sb-cf --refresh       # 重检公网 IP 并刷新全部链接与客户端配置
+sb-cf --rotate-uuid   # 轮换全协议 UUID / Reality 密钥对 / WS 路径
+sb-cf --uninstall     # 停止并卸载 sing-box 与 argo 服务及 /etc/sb-cf
+```
+
+完整参数与维护说明见 [USAGE.md](USAGE.md)。
+
 ## 来源
 
-来源归档、哈希和结构变更见 [UPSTREAM.md](UPSTREAM.md)。
+`install.sh` 的来源归档、哈希和结构变更见 [UPSTREAM.md](UPSTREAM.md)。

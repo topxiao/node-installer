@@ -349,7 +349,7 @@
           <div class="panel-heading">
             <div>
               <h1>sb-cf.sh 一键部署</h1>
-              <p class="panel-sub">封装官方 sing-box-yg (<code>sb.sh</code>)，自动完成 Cloudflare 解析、ACME 域名证书、VPS 优化与可选第 6 个固定 Argo 节点。</p>
+              <p class="panel-sub">原生部署官方 Sing-box 五协议内核，自动完成 Cloudflare 解析、ACME 域名证书、VPS 优化与可选第 6 个固定 Argo 节点。</p>
             </div>
             <button class="text-button" type="reset">恢复默认</button>
           </div>
@@ -364,91 +364,75 @@
 
           <section class="form-section" aria-labelledby="sbcf-base-title">
             <div class="section-heading">
-              <h2 id="sbcf-base-title">Cloudflare 域名与凭据方式</h2>
-              <p>页面绝不收集 Cloudflare Account ID 或 API Token，仅生成带安全占位符或终端交互输入的命令。</p>
+              <h2 id="sbcf-base-title">基础配置</h2>
+              <p>页面绝不收集 Cloudflare 凭据；填完域名和策略即可直接复制右侧命令。</p>
             </div>
 
             <div class="field-grid">
               <label class="field field-wide">
-                <span>Cloudflare 主域名 <em>可选（留空将在 VPS 终端交互输入）</em></span>
+                <span>Cloudflare 主域名 <em>可选（留空则在 VPS 终端输入）</em></span>
                 <input name="domain" type="text" inputmode="url" placeholder="node1.example.com" autocomplete="off">
-                <small>未解析会自动创建灰云 A/AAAA 记录；供 Hysteria2 / Tuic5 / Anytls / Vmess-ws-tls 使用，不支持 <code>*.xxx</code> 泛域名。</small>
+                <small>自动创建灰云 A/AAAA 解析并签发证书，不支持 <code>*.xxx</code> 泛域名。</small>
               </label>
 
               <fieldset class="field field-wide segmented-field">
                 <legend>Account ID 与 API Token 填入方式</legend>
                 <div class="segmented-control segmented-control-2">
-                  <label><input type="radio" name="credentialMode" value="interactive" checked><span>VPS 终端交互输入（推荐，不留历史）</span></label>
-                  <label><input type="radio" name="credentialMode" value="env-placeholder"><span>环境变量占位符（粘贴后替换）</span></label>
+                  <label><input type="radio" name="credentialMode" value="interactive" checked><span>VPS 终端交互输入（推荐）</span></label>
+                  <label><input type="radio" name="credentialMode" value="env-placeholder"><span>环境变量占位符</span></label>
                 </div>
-                <small>API Token 基础需勾选 <code>Zone:Zone:Read</code> + <code>Zone:DNS:Edit</code>；启用固定 Argo 另加 <code>Account:Cloudflare Tunnel:Edit</code>。</small>
+                <small>基础需 <code>Zone:Zone:Read</code> + <code>Zone:DNS:Edit</code>；启用固定 Argo 另加 <code>Account:Cloudflare Tunnel:Edit</code>。</small>
               </fieldset>
 
-              <label class="field">
-                <span>解析与节点 IP 偏好</span>
-                <span class="select-wrap">
-                  <select name="ipVersion">
-                    <option value="auto">自动（优先 IPv4，无则 IPv6）</option>
-                    <option value="4">强制 IPv4（A 记录）</option>
-                    <option value="6">强制 IPv6（AAAA 记录）</option>
-                  </select>
-                </span>
-              </label>
-
-              <label class="field">
-                <span>Reality 伪装域名 <em>可选</em></span>
-                <input name="realitySni" type="text" placeholder="apple.com（默认）或 www.intel.com" autocomplete="off">
-              </label>
-
-              <label class="check-field">
-                <input name="realityPort443" type="checkbox">
-                <span><strong>Reality 固定 443/TCP</strong><small>默认不勾选为随机端口；生成 <code>--reality-port 443</code>，纯代理新机推荐。</small></span>
-              </label>
-
-              <label class="check-field">
-                <input name="hy2Port443" type="checkbox">
-                <span><strong>Hysteria2 固定 443/UDP</strong><small>默认不勾选为随机端口；生成 <code>--hy2-port 443</code>，可与 443/TCP 共存。</small></span>
-              </label>
+              <fieldset class="field field-wide segmented-field">
+                <legend>第 6 个 Argo 固定隧道节点</legend>
+                <div class="segmented-control">
+                  <label><input type="radio" name="argoMode" value="auto" checked><span>自动检测权限</span></label>
+                  <label><input type="radio" name="argoMode" value="enable"><span>强制启用</span></label>
+                  <label><input type="radio" name="argoMode" value="disable"><span>关闭</span></label>
+                </div>
+                <small>使用独立子域名开小黄云，不影响主域名灰云直连；好线路 VPS 可直接关闭。</small>
+              </fieldset>
             </div>
           </section>
 
-          <section class="form-section" aria-labelledby="sbcf-argo-title">
+          <section class="form-section" aria-labelledby="sbcf-quick-title">
             <div class="section-heading">
-              <h2 id="sbcf-argo-title">第 6 个 Argo 固定隧道节点</h2>
-              <p>使用独立一级子域名（如 <code>argo-node1.example.com</code>）开小黄云，不影响主域名灰云直连；好线路 VPS 如不需要可直接关闭。</p>
+              <h2 id="sbcf-quick-title">常用端口与安全开关</h2>
+              <p>新开纯代理 VPS 推荐按需勾选，其余保持默认即可（已默认开启 BBR+FQ 与小内存 Swap）。</p>
             </div>
 
             <div class="field-grid">
-              <fieldset class="field field-wide segmented-field">
-                <legend>Argo 隧道策略</legend>
-                <div class="segmented-control">
-                  <label><input type="radio" name="argoMode" value="auto" checked><span>自动检测权限</span></label>
-                  <label><input type="radio" name="argoMode" value="enable"><span>强制启用（--argo）</span></label>
-                  <label><input type="radio" name="argoMode" value="disable"><span>关闭（--no-argo）</span></label>
-                </div>
-              </fieldset>
-
-              <label class="field conditional-field" data-sbcf-argo-field="active">
-                <span>Argo 专用域名 <em>可选</em></span>
-                <input name="argoDomain" type="text" placeholder="留空自动派生 argo-node1.example.com" autocomplete="off">
-                <small>必须与主域名不同；建议使用根域下的一级子域名以兼容 CF 免费证书。</small>
+              <label class="check-field check-field-compact">
+                <input name="realityPort443" type="checkbox">
+                <span><strong>Reality 固定 443/TCP</strong><small>默认随机端口，纯代理新机推荐。</small></span>
               </label>
 
-              <label class="field conditional-field" data-sbcf-argo-field="active">
-                <span>Argo CF 优选地址 <em>可选</em></span>
-                <input name="argoCdnHost" type="text" placeholder="cloudflare-ech.com" autocomplete="off">
-                <small>写入第 6 个 <code>vmess://</code> 节点的连接地址（<code>add</code> 字段）。</small>
+              <label class="check-field check-field-compact">
+                <input name="hy2Port443" type="checkbox">
+                <span><strong>Hysteria2 固定 443/UDP</strong><small>可与 Reality 443/TCP 共存。</small></span>
+              </label>
+
+              <label class="check-field check-field-compact">
+                <input name="ufw" type="checkbox">
+                <span><strong>UFW 自动放行节点端口</strong><small>自动放行当前 SSH + 5 节点端口，不重置旧规则。</small></span>
+              </label>
+
+              <label class="check-field check-field-compact">
+                <input name="fail2ban" type="checkbox">
+                <span><strong>fail2ban 防护 SSH</strong><small>防暴力破解，不修改现有 SSH 端口。</small></span>
               </label>
             </div>
           </section>
 
-          <details class="advanced-section" id="sbcf-advanced">
+          <details class="advanced-section" id="sbcf-ssh-section">
             <summary>
               <span class="summary-text">
-                <strong>VPS 优化、证书与防火墙选项</strong>
-                <small>默认开启 BBR+FQ+QUIC 缓冲、小内存 Swap、100M 日志限流与上海时区</small>
+                <strong>SSH 密钥登录加固</strong>
+                <small>可选：写入公钥并切换为仅密钥登录（自动校验 sshd -t，失败自动回滚）</small>
               </span>
               <span class="summary-badge">
+                <span class="summary-count" id="sbcf-ssh-badge" hidden>已配置</span>
                 <span class="summary-action">展开</span>
                 <svg class="summary-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="6 9 12 15 18 9" />
@@ -457,61 +441,111 @@
             </summary>
             <div class="advanced-body">
               <div class="field-grid">
-                <label class="check-field">
-                  <input name="optimize" type="checkbox" checked>
-                  <span><strong>启用默认 VPS 优化</strong><small>取消勾选将输出 <code>--no-optimize</code>。</small></span>
+                <label class="field field-wide">
+                  <span>OpenSSH 公钥 <em>留空跳过</em></span>
+                  <input class="mono-input" name="sshPubkey" type="text" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..." autocomplete="off" spellcheck="false">
+                  <small>写入 <code>/root/.ssh/authorized_keys</code> 并在 <code>/etc/ssh/sshd_config.d/00-hardening.conf</code> 禁用密码认证。</small>
                 </label>
 
-                <label class="field conditional-field" data-sbcf-opt-field="enabled">
-                  <span>系统时区 <em>可选</em></span>
-                  <input name="timezone" type="text" placeholder="Asia/Shanghai" autocomplete="off">
-                </label>
-
-                <label class="field">
-                  <span>ACME 注册邮箱 <em>可选</em></span>
-                  <input name="acmeEmail" type="email" placeholder="留空自动生成随机邮箱" autocomplete="email">
-                </label>
-
-                <label class="field">
-                  <span>SSH 公钥（仅密钥登录） <em>可选</em></span>
-                  <input name="sshPubkey" type="text" placeholder="ssh-ed25519 AAAA...（留空跳过，填写后自动禁用密码登录）" autocomplete="off" spellcheck="false">
-                  <small>生成 <code>--ssh-pubkey</code>，自动写入 <code>/root/.ssh/authorized_keys</code> 并在校验 <code>sshd -t</code> 后禁用密码认证。</small>
-                </label>
-
-                <label class="check-field conditional-field" data-sbcf-ssh-field="enabled" hidden>
+                <label class="check-field field-wide conditional-field" data-sbcf-ssh-field="enabled" hidden>
                   <input name="sshKeepPassword" type="checkbox">
-                  <span><strong>仅写入公钥，保留 SSH 密码登录</strong><small>生成 <code>--ssh-keep-password</code>，暂不禁用密码认证。</small></span>
+                  <span><strong>仅写入公钥，保留 SSH 密码登录</strong><small>附加 <code>--ssh-keep-password</code>，暂不禁用密码认证。</small></span>
                 </label>
+              </div>
+            </div>
+          </details>
 
-                <label class="check-field">
-                  <input name="fail2ban" type="checkbox">
-                  <span><strong>启用 fail2ban 防护 SSH</strong><small>生成 <code>--fail2ban</code>，绝不修改现有 SSH 端口。</small></span>
-                </label>
+          <details class="advanced-section" id="sbcf-advanced">
+            <summary>
+              <span class="summary-text">
+                <strong>网络、系统优化与高级覆盖</strong>
+                <small>IP 偏好、伪装域名、Argo 优选地址、时区、证书邮箱及覆盖开关</small>
+              </span>
+              <span class="summary-badge">
+                <span class="summary-count" id="sbcf-advanced-badge" hidden></span>
+                <span class="summary-action">展开</span>
+                <svg class="summary-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </span>
+            </summary>
+            <div class="advanced-body">
+              <div class="option-group">
+                <h3 class="option-group-title">网络与协议微调</h3>
+                <div class="field-grid">
+                  <label class="field">
+                    <span>解析与节点 IP 偏好</span>
+                    <span class="select-wrap">
+                      <select name="ipVersion">
+                        <option value="auto">自动（优先 IPv4，无则 IPv6）</option>
+                        <option value="4">强制 IPv4（A 记录）</option>
+                        <option value="6">强制 IPv6（AAAA 记录）</option>
+                      </select>
+                    </span>
+                  </label>
 
-                <label class="check-field">
-                  <input name="ufw" type="checkbox">
-                  <span><strong>启用 UFW 防火墙并自动放行节点端口</strong><small>生成 <code>--ufw</code>，自动识别当前 SSH 端口与 5 个节点端口放行（仅 Debian/Ubuntu，不重置已有规则，自动联动保留防火墙）。</small></span>
-                </label>
+                  <label class="field">
+                    <span>Reality 伪装域名 <em>可选</em></span>
+                    <input name="realitySni" type="text" placeholder="apple.com（默认）或 www.intel.com" autocomplete="off">
+                  </label>
 
-                <label class="check-field">
-                  <input name="vmessNoTls" type="checkbox">
-                  <span><strong>Vmess-ws 关闭本地 TLS</strong><small>生成 <code>--vmess-no-tls</code>（仅在需复用原版 Argo 菜单时启用）。</small></span>
-                </label>
+                  <label class="field conditional-field" data-sbcf-argo-field="active">
+                    <span>Argo 专用域名 <em>可选</em></span>
+                    <input name="argoDomain" type="text" placeholder="留空自动派生 argo-node1.example.com" autocomplete="off">
+                    <small>须与主域名不同，建议一级子域名以兼容 CF 免费证书。</small>
+                  </label>
 
-                <label class="check-field">
-                  <input name="keepFirewall" type="checkbox">
-                  <span><strong>保留主机防火墙</strong><small>生成 <code>--keep-firewall</code>，不让 <code>sb.sh</code> 关闭防火墙。</small></span>
-                </label>
+                  <label class="field conditional-field" data-sbcf-argo-field="active">
+                    <span>Argo CF 优选地址 <em>可选</em></span>
+                    <input name="argoCdnHost" type="text" placeholder="cloudflare-ech.com" autocomplete="off">
+                    <small>写入第 6 个 <code>vmess://</code> 节点的连接地址。</small>
+                  </label>
 
-                <label class="check-field">
-                  <input name="skipDns" type="checkbox">
-                  <span><strong>跳过自动 DNS 解析</strong><small>生成 <code>--skip-dns</code>，域名已手工解析时可用。</small></span>
-                </label>
+                  <label class="check-field check-field-compact field-wide">
+                    <input name="vmessNoTls" type="checkbox">
+                    <span><strong>Vmess-ws 关闭本地 TLS</strong><small>仅在自定义明文回源或本机反代场景下启用（<code>--vmess-no-tls</code>）。</small></span>
+                  </label>
+                </div>
+              </div>
 
-                <label class="check-field">
-                  <input name="forceCert" type="checkbox">
-                  <span><strong>强制重签域名证书</strong><small>生成 <code>--force-cert</code>，覆盖已有本地同域名证书。</small></span>
-                </label>
+              <div class="option-group">
+                <h3 class="option-group-title">VPS 系统优化</h3>
+                <div class="field-grid">
+                  <label class="check-field check-field-compact">
+                    <input name="optimize" type="checkbox" checked>
+                    <span><strong>启用默认 VPS 优化</strong><small>BBR+FQ、小内存 Swap、100M 日志限流。</small></span>
+                  </label>
+
+                  <label class="field conditional-field" data-sbcf-opt-field="enabled">
+                    <span>系统时区 <em>可选</em></span>
+                    <input name="timezone" type="text" placeholder="Asia/Shanghai" autocomplete="off">
+                  </label>
+                </div>
+              </div>
+
+              <div class="option-group">
+                <h3 class="option-group-title">证书与部署覆盖</h3>
+                <div class="field-grid">
+                  <label class="field field-wide">
+                    <span>ACME 注册邮箱 <em>可选</em></span>
+                    <input name="acmeEmail" type="email" placeholder="留空自动生成随机邮箱" autocomplete="email">
+                  </label>
+
+                  <label class="check-field check-field-compact" id="sbcf-keep-firewall-field">
+                    <input name="keepFirewall" type="checkbox">
+                    <span><strong>保留主机防火墙</strong><small id="sbcf-keep-firewall-hint">不自动在活跃防火墙（ufw/firewalld）中放行节点端口。</small></span>
+                  </label>
+
+                  <label class="check-field check-field-compact">
+                    <input name="skipDns" type="checkbox">
+                    <span><strong>跳过自动 DNS 解析</strong><small>域名已手工解析时启用。</small></span>
+                  </label>
+
+                  <label class="check-field check-field-compact field-wide">
+                    <input name="forceCert" type="checkbox">
+                    <span><strong>强制重签域名证书</strong><small>覆盖已有本地同域名证书（<code>--force-cert</code>）。</small></span>
+                  </label>
+                </div>
               </div>
             </div>
           </details>
@@ -539,6 +573,8 @@
               </button>
             </div>
           </div>
+
+          <div class="active-flags-bar" id="sbcf-active-flags" aria-label="当前生效配置摘要"></div>
 
           <div class="terminal" role="region" aria-label="生成的 sb-cf.sh Shell 命令" tabindex="0">
             <div class="terminal-rail">
@@ -598,7 +634,7 @@
           <section class="form-section" aria-labelledby="yaml-options-title">
             <div class="section-heading">
               <h2 id="yaml-options-title">输出方式与节点选项</h2>
-              <p>「完整配置」自带 6 代理组、DNS 与分流规则，导入客户端即可直接使用。</p>
+              <p>「完整配置」自带 7 代理组、DNS 与分流规则，导入客户端即可直接使用。</p>
             </div>
 
             <div class="field-grid">
@@ -609,7 +645,7 @@
                   <label><input type="radio" name="mode" value="shell"><span>空壳模板</span></label>
                   <label><input type="radio" name="mode" value="proxies"><span>仅 proxies</span></label>
                 </div>
-                <small id="yaml-mode-desc">内置 DNS、Sniffer、TUN、6 个代理组与 27 条分流规则，无需再配全局扩展脚本。</small>
+                <small id="yaml-mode-desc">内置 DNS、Sniffer、TUN、7 个代理组（含 Sukka 广告拦截）与 31 条分流规则，无需再配全局扩展脚本。</small>
               </fieldset>
 
               <label class="check-field">

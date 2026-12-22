@@ -33,8 +33,10 @@ test("converts 5 sample protocols into complete Mihomo YAML with exact round-tri
   assert.deepEqual(plain(res.errors), []);
   assert.equal(res.nodes.length, 5);
   assert.deepEqual(plain(res.typeCount), { vless: 1, hysteria2: 1, tuic: 1, anytls: 1, vmess: 1 });
-  assert.equal(res.configObj["proxy-groups"].length, 6);
-  assert.equal(res.configObj.rules.length, 27);
+  assert.equal(res.configObj["proxy-groups"].length, 7);
+  assert.equal(res.configObj.rules.length, 31);
+  assert.equal(res.configObj["rule-providers"].ads.url, "https://ruleset.skk.moe/Clash/domainset/reject.txt");
+  assert.ok(res.configObj.rules.includes("AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,proxy)),REJECT"));
 
   const parsed = parseYamlViaRuby(res.yaml);
   assert.deepEqual(parsed, plain(res.configObj));

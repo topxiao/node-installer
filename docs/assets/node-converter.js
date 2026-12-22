@@ -631,11 +631,14 @@
     ];
     const bodyRules = [
       "RULE-SET,private,直连",
-      "RULE-SET,ads,REJECT",
-      "GEOSITE,apple-cn,直连",
-      "GEOSITE,microsoft@cn,直连",
-      "GEOSITE,steam@cn,直连",
+      "RULE-SET,ads,广告拦截",
+      "RULE-SET,ads-extra,广告拦截",
+      "RULE-SET,apple-cn,直连",
+      "RULE-SET,microsoft-cn,直连",
+      "RULE-SET,steam-cn,直连",
+      "RULE-SET,games-cn,直连",
       "DOMAIN-SUFFIX,push.apple.com,直连",
+      "AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,proxy)),REJECT",
       "RULE-SET,ai,AI",
       "RULE-SET,youtube,流媒体",
       "RULE-SET,netflix,流媒体",
@@ -643,6 +646,7 @@
       "RULE-SET,tiktok,流媒体",
       "RULE-SET,proxy,节点选择",
       "RULE-SET,cn,直连",
+      "RULE-SET,ads-ip,广告拦截,no-resolve",
       "RULE-SET,telegram-ip,节点选择,no-resolve",
       "GEOIP,LAN,直连,no-resolve",
       "GEOIP,CN,直连",
@@ -724,13 +728,29 @@
       { ...testOpts, name: "自动选择", type: "url-test", tolerance: 50, "include-all": true, icon: icon("Auto") },
       { name: "AI", type: "select", proxies: ["节点选择", "自动选择"], "include-all": true, icon: icon("ChatGPT") },
       { name: "流媒体", type: "select", proxies: ["节点选择", "自动选择", "直连"], "include-all": true, icon: icon("Streaming") },
+      { name: "广告拦截", type: "select", proxies: ["REJECT", "直连"], icon: icon("Advertising") },
       { name: "直连", type: "select", proxies: ["DIRECT", "节点选择"], icon: icon("Direct") },
       { name: "漏网之鱼", type: "select", proxies: ["节点选择", "自动选择", "直连"], icon: icon("Final") },
     ];
 
+    const sukka = (kind, name, behavior) => ({
+      type: "http",
+      format: "text",
+      behavior,
+      interval: 43200,
+      url: `https://ruleset.skk.moe/Clash/${kind}/${name}.txt`,
+      path: `./ruleset/sukka-${kind}-${name}.txt`,
+    });
+
     cfg["rule-providers"] = {
       private: ruleset("geosite", "private"),
-      ads: ruleset("geosite", "category-ads-all"),
+      ads: sukka("domainset", "reject", "domain"),
+      "ads-extra": sukka("non_ip", "reject", "classical"),
+      "ads-ip": sukka("ip", "reject", "classical"),
+      "apple-cn": ruleset("geosite", "apple-cn"),
+      "microsoft-cn": ruleset("geosite", "microsoft@cn"),
+      "steam-cn": ruleset("geosite", "steam@cn"),
+      "games-cn": ruleset("geosite", "category-games@cn"),
       ai: ruleset("geosite", "category-ai-!cn"),
       youtube: ruleset("geosite", "youtube"),
       netflix: ruleset("geosite", "netflix"),

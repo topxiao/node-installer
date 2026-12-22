@@ -6,7 +6,8 @@
 
 ## 目录职责
 
-- `install.sh`：安装器唯一实现，必须保持为可独立执行的 Bash 单文件。
+- `install.sh`：Xiao Node Installer 单文件实现（Xray Reality + Hysteria2），必须保持为可独立执行的 Bash 单文件。
+- `sb-cf.sh`：原生 Sing-box 五/六协议 + Cloudflare DNS/ACME/Argo + VPS 优化单文件实现，仅对接官方权威源，零第三方个人脚本依赖。
 - `docs/`：GitHub Pages 发布目录，只放无需构建即可运行的静态资源。
 - `tests/`：自动化测试；Shell 测试和网页命令生成器测试都放在这里。
 - `README.md`：项目概览和最短使用路径。
@@ -15,7 +16,7 @@
 
 ## 命名与结构
 
-- Shell 函数和变量沿用现有 `xiao_` / `XIAO_` 前缀约定。
+- `install.sh` 函数和变量沿用 `xiao_` / `XIAO_` 前缀约定；`sb-cf.sh` 函数和变量沿用 `sbcf_` / `SBCF_` 前缀约定。
 - 网页文件使用 kebab-case；JavaScript 标识符使用 camelCase。
 - 网页参数定义和命令生成逻辑集中在 `docs/assets/command-generator.js`，DOM 交互放在 `docs/assets/app.js`。
 - 页面使用相对路径，确保能部署在 `https://<user>.github.io/<repo>/` 子路径下。
@@ -39,7 +40,7 @@
 修改完成后按影响范围运行：
 
 ```bash
-bash -n install.sh
+bash -n install.sh sb-cf.sh
 bash tests/validate_static.sh
 bats tests/*.bats
 node --test tests/command-generator.test.mjs tests/node-converter.test.mjs

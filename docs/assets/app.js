@@ -359,6 +359,11 @@
     const runNoteText = document.querySelector("#sbcf-run-note-text");
     const presetButtons = Array.from(form.querySelectorAll("[data-sbcf-preset]"));
     const advancedDetails = document.querySelector("#sbcf-advanced");
+    const sshBadge = document.querySelector("#sbcf-ssh-badge");
+    const advancedBadge = document.querySelector("#sbcf-advanced-badge");
+    const activeFlagsBar = document.querySelector("#sbcf-active-flags");
+    const keepFirewallField = document.querySelector("#sbcf-keep-firewall-field");
+    const keepFirewallHint = document.querySelector("#sbcf-keep-firewall-hint");
 
     let currentCommand = "";
     let singleLineMode = false;
@@ -463,6 +468,70 @@
           control.disabled = !showSshKeepPassword;
         });
       });
+
+      if (keepFirewallField && keepFirewallHint) {
+        const keepInput = form.elements.keepFirewall;
+        keepInput.disabled = config.ufw;
+        keepFirewallField.classList.toggle("is-linked", config.ufw);
+        keepFirewallHint.innerHTML = config.ufw
+          ? "已由 <code>--ufw</code> 自动联动开启，无需重复勾选。"
+          : "不自动在活跃防火墙（ufw/firewalld）中放行节点端口。";
+      }
+
+      if (sshBadge) {
+        if (showSshKeepPassword) {
+          sshBadge.hidden = false;
+          sshBadge.textContent = config.sshKeepPassword ? "公钥 + 保留密码" : "仅密钥登录";
+        } else {
+          sshBadge.hidden = true;
+        }
+      }
+
+      if (advancedBadge) {
+        let modified = 0;
+        if (config.ipVersion !== "auto") modified += 1;
+        if (config.realitySni.trim()) modified += 1;
+        if (config.argoMode !== "disable" && config.argoDomain.trim()) modified += 1;
+        if (config.argoMode !== "disable" && config.argoCdnHost.trim() && config.argoCdnHost.trim() !== "cloudflare-ech.com") modified += 1;
+        if (config.vmessNoTls) modified += 1;
+        if (!config.optimize) modified += 1;
+        if (config.optimize && config.timezone.trim() && config.timezone.trim() !== "Asia/Shanghai") modified += 1;
+        if (config.acmeEmail.trim()) modified += 1;
+        if (config.keepFirewall && !config.ufw) modified += 1;
+        if (config.skipDns) modified += 1;
+        if (config.forceCert) modified += 1;
+
+        advancedBadge.hidden = modified === 0;
+        advancedBadge.textContent = `已改 ${modified} 项`;
+      }
+    }
+
+    function renderActiveFlags(config) {
+      if (!activeFlagsBar) return;
+      const pills = [];
+      if (config.argoMode === "disable") {
+        pills.push({ text: "5 协议（关 Argo）", accent: false });
+      } else if (config.argoMode === "enable") {
+        pills.push({ text: "6 协议（含固定 Argo）", accent: true });
+      } else {
+        pills.push({ text: "5/6 协议（Argo 自动）", accent: false });
+      }
+      if (config.realityPort443 && config.hy2Port443) {
+        pills.push({ text: "443 TCP+UDP", accent: true });
+      } else if (config.realityPort443) {
+        pills.push({ text: "Reality 443/TCP", accent: true });
+      } else if (config.hy2Port443) {
+        pills.push({ text: "Hy2 443/UDP", accent: true });
+      }
+      if (config.ufw) pills.push({ text: "UFW 自动放行", accent: true });
+      if (config.fail2ban) pills.push({ text: "fail2ban", accent: true });
+      if (config.sshPubkey.trim()) {
+        pills.push({ text: config.sshKeepPassword ? "SSH 公钥" : "SSH 仅密钥", accent: true });
+      }
+      pills.push({ text: config.optimize ? "BBR+Swap 优化" : "跳过系统优化", accent: false });
+      activeFlagsBar.innerHTML = pills
+        .map((p) => `<span class="flag-pill${p.accent ? " flag-pill-accent" : ""}">${escapeHtml(p.text)}</span>`)
+        .join("");
     }
 
     function renderErrors(errors) {
@@ -477,6 +546,7 @@
     function render() {
       const config = readForm();
       updateVisibility(config);
+      renderActiveFlags(config);
       const result = window.XiaoCommandGenerator.generateSbCfCommand(config, { singleLine: singleLineMode });
       currentCommand = result.command;
       output.innerHTML = highlightShell(currentCommand || "# 参数尚未通过校验，命令将在修正后生成。");
@@ -562,7 +632,7 @@
     const MODE_INFO = {
       complete: {
         filename: "xiao-clash.yaml",
-        desc: "内置 DNS、Sniffer、TUN、6 个代理组与 27 条分流规则，无需再配全局扩展脚本。",
+        desc: "内置 DNS、Sniffer、TUN、7 个代理组（含 Sukka 广告拦截）与 31 条分流规则，无需再配全局扩展脚本。",
         note: "<strong>直接导入客户端</strong>下载 <code>xiao-clash.yaml</code> 后导入 Clash Verge Rev / FlClash / Mihomo Party 即可运行；若 Verge 中启用了全局扩展脚本，请改用「空壳模板」避免重复覆写。",
       },
       shell: {

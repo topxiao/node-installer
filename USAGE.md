@@ -882,3 +882,70 @@ test ! -e /opt/xiao
 
 只有最后的真实客户端连接测试能够验证运营商网络、云防火墙、UDP 可用性
 和客户端兼容性。服务显示 `active` 只能证明服务器本地部署通过。
+
+---
+
+## 14. `sb-cf.sh`（原生 Sing-box 五/六协议 + Cloudflare 自动化）
+
+仓库同时提供独立的 [`sb-cf.sh`](sb-cf.sh)（`v2.0.0`），适用于域名已托管在 Cloudflare、希望一次性部署 `Sing-box` 多协议并自动完成 DNS 解析、DNS-01 证书与可选固定 Argo 隧道的场景。
+
+### 外部依赖与安全边界
+
+`sb-cf.sh` 为纯原生单文件 Bash 脚本，不下载或调用任何第三方个人封装脚本，仅访问以下官方端点：
+
+- Cloudflare API v4（`api.cloudflare.com`，API Token 写入 `0700` 临时 `curl -K` 文件，不暴露在进程命令行参数中）
+- `acme.sh` 官方安装源（`get.acme.sh`，通过 Cloudflare DNS-01 签发 Let's Encrypt EC-384 证书，无需占用 `80/TCP`）
+- `SagerNet/sing-box` 官方 GitHub Releases（支持 SHA-256 摘要校验与落盘前 `sing-box check` 配置验证）
+- `cloudflare/cloudflared` 官方 GitHub Releases（仅在启用第 6 个 Argo 节点时按需下载）
+
+### Cloudflare API Token 权限要求
+
+- 基础五协议（必填）：`Zone -> Zone -> Read` + `Zone -> DNS -> Edit`
+- 第 6 个固定 Argo 隧道节点（可选）：额外勾选 `Account -> Cloudflare Tunnel -> Edit`（默认 `--argo` 为 `auto`，有权限自动创建独立一级子域名小黄云 CNAME，无权限自动跳过且不影响其余五协议）
+
+### 常用部署命令
+
+交互输入凭据（推荐，不在 Shell 历史中留下 Token）：
+
+```bash
+curl -fsSL --proto '=https' --tlsv1.2 \
+  'https://raw.githubusercontent.com/topxiao/node-installer/main/sb-cf.sh' |
+  sudo bash -s -- \
+    --domain 'node1.example.com' \
+    --reality-port '443' \
+    --hy2-port '443' \
+    --ufw \
+    --fail2ban
+```
+
+环境变量非交互部署：
+
+```bash
+sudo CF_ACCOUNT_ID='<YOUR_CF_ACCOUNT_ID>' \
+  CF_API_TOKEN='<YOUR_CF_API_TOKEN>' \
+  bash sb-cf.sh --domain 'node1.example.com'
+```
+
+### 运行时目录与输出文件
+
+`sb-cf.sh` 的所有配置与产物集中存放在 `/etc/sb-cf`：
+
+| 路径 | 用途 |
+|---|---|
+| `/etc/sb-cf/config.json` | 服务端 Sing-box 五协议配置 |
+| `/etc/sb-cf/state.json` | 部署域名、IP 模式与 Argo 状态元数据 |
+| `/etc/sb-cf/cert/cert.crt`、`private.key` | Let's Encrypt 域名证书与私钥（`0600`） |
+| `/etc/sb-cf/links.txt` | 五/六协议聚合分享链接（可直接粘贴到 `#yaml` 转换工具） |
+| `/etc/sb-cf/mihomo.yaml` | Mihomo / Clash Verge Rev 客户端配置 |
+| `/etc/sb-cf/sing-box-client.json` | Sing-box `v1.12+` / `v1.14+` 客户端配置 |
+
+### 日常运维与卸载
+
+本地执行过 `sb-cf.sh` 后会自动安装 `/usr/local/bin/sb-cf`，后续日常运维无需再次提供 Cloudflare Token：
+
+```bash
+sb-cf --status        # 只读体检服务状态、证书到期时间、端口监听并打印全部链接
+sb-cf --refresh       # 重新检测公网 IP 并刷新 links.txt / mihomo.yaml / sing-box-client.json
+sb-cf --rotate-uuid   # 重置全协议 UUID、Reality 密钥对与 WS 路径
+sb-cf --uninstall     # 停止并移除 sing-box / argo 服务与 /etc/sb-cf（保留 acme.sh、SSH、Swap 与防火墙规则）
+```
